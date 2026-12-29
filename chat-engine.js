@@ -441,6 +441,7 @@
     }
     if (p.kind === 'category') {
       var c = catFromText(text, state.links);
+      if (!c && isComplete(cls) && cls.intent !== 'record_out' && cls.intent !== 'record_in') return null;
       if (c) { held.cat = c.id; p.held = held; return continueRecord(state, held, p); }
       var STOPW = ['علي', 'على', 'في', 'من', 'الي', 'ل', 'ب', 'ده', 'دي', 'دا', 'كان', 'حاجه'];
       w = tokens(text).filter(function (x) { return !/^\d/.test(x) && x.length > 1 && STOPW.indexOf(x) < 0; })[0];
@@ -539,6 +540,7 @@
   }
   function continueRecord(state, held, p) {
     if (!held.amount) return ask(state, 'amount', 'بكام؟ اكتب المبلغ وأنا أسجله.', held);
+    if (held.type === 'in') held.cat = 'income';          /* الدخل مش محتاج بند */
     if (!held.cat) return ask(state, 'category', 'على إيه الـ' + fmt(held.amount) + '؟', held);
     state.pending = null;
     var name = (CAT_BY_ID[held.cat] && CAT_BY_ID[held.cat].name) || held.cat;
