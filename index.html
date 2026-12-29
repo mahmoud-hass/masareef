@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="مصاريفي">
 <meta name="format-detection" content="telephone=no">
 <meta name="description" content="تطبيق مصاريفي: تسجيل المصروف والدخل، الميزانية، الديون، والتحليل. بياناتك على جهازك، ومعاك نسخة احتياطية.">
-<meta name="app-build" content="masareef-2.0-20261229">
+<meta name="app-build" content="masareef-3.0-20261229">
 
 
 
@@ -485,6 +485,16 @@ h1,h2,h3,p{margin:0}
 .subcats{display:flex;flex-wrap:wrap;gap:7px;padding:0 14px 8px}
 .subcats button{background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:12.8px;font-weight:700;color:var(--ink-2)}
 .subcats button.on{background:var(--green);color:#fff;border-color:var(--green)}
+/* ---------- زرار العين (إخفاء الأرقام الكبيرة) ---------- */
+.eye{width:30px;height:30px;border-radius:50%;display:inline-grid;place-items:center;color:var(--ink-3);background:#EFEFF2;vertical-align:middle;flex:0 0 auto;margin-inline-start:6px}
+.eye:active{background:#E2E2E8}
+.eye svg{width:17px;height:17px}
+.masked{letter-spacing:1px;color:var(--ink-2)}
+/* ---------- زرار المساعد العايم: 56×56 شمال، فوق «سجل مصروف» بـ12px ---------- */
+#fabSlot{pointer-events:auto;opacity:1;background:var(--green);color:#fff;display:grid;place-items:center;box-shadow:0 10px 22px rgba(14,110,92,.3);border:0}
+#fabSlot svg{width:26px;height:26px}
+#fabSlot:active{transform:scale(.95)}
+#fabSlot.hide{display:none}
 `;
 'use strict';
 /* ============ helpers ============ */
@@ -502,6 +512,83 @@ function fmt(n) {
   return v.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 function money(n) { return fmt(n) + ' جنيه'; }
+/* مفتاح Gemini: في localStorage على الجهاز بس، بره بيانات التطبيق (مش في النسخة الاحتياطية ولا السحابة) */
+const AI_STORE = 'masareef.gemini';
+function aiKey() { try { return String(localStorage.getItem(AI_STORE) || '').trim(); } catch (e) { return ''; } }
+function aiSetKey(k) { try { if (k) localStorage.setItem(AI_STORE, k); else localStorage.removeItem(AI_STORE); } catch (e) {} }
+function aiKeyTail() { const k = aiKey(); return k ? ('••••' + k.slice(-4)) : ''; }
+
+/* ============ طبقة Gemini ============
+   المفتاح بيتقرا من localStorage وبس. مفيش مفتاح في الكود ولا في الريبو.
+   الأرقام مش بتيجي من الموديل: التطبيق بيحسب كل حاجة ويبعتله أرقام جاهزة،
+   والموديل بس بيصيغ. طلبات الحساب (calc) بترجع للتطبيق يحسبها. */
+const AI_MODELS = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const AI_MODEL_STORE = 'masareef.gemini.model';
+let AI_MODEL = aiKey() ? (function () { try { return localStorage.getItem(AI_MODEL_STORE) || AI_MODELS[0]; } catch (e) { return AI_MODELS[0]; } })() : AI_MODELS[0];
+function aiModelSet(m) { AI_MODEL = m; try { localStorage.setItem(AI_MODEL_STORE, m); } catch (e) {} }
+const AI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
+function aiTextOf(j) {
+  const c = j && j.candidates && j.candidates[0];
+  const parts = (c && c.content && c.content.parts) || [];
+  return parts.map(x => (x && typeof x.text === 'string') ? x.text : '').join('').trim();
+}
+function aiErrOf(res) {
+  const j = res && res.json, e = (j && j.error) || {};
+  const msg = String(e.message || e.status || '');
+  const st = res ? res.status : 0;
+  if (st === 429) return 'جوجل رافضة الطلبات دلوقتي (حد الاستخدام). استنى دقيقة وجرب تاني.';
+  if (st === 400 && /api key|api_key|invalid/i.test(msg)) return 'المفتاح مش مقبول. راجعه من الإعدادات.';
+  if (st === 403) return 'المفتاح مش مسموح له بالخدمة دي (403). اتأكد إنه من Google AI Studio.';
+  if (st === 404) return 'الموديل مش متاح على المفتاح ده.';
+  if (st === 500 || st === 503) return 'خدمة جوجل واقعة دلوقتي. جرب بعد شوية.';
+  if (!st) return 'مفيش نت. الشات محتاج اتصال.';
+  return 'حصلت مشكلة (' + st + ').';
+}
+async function aiRaw(model, payload) {
+  let r;
+  try {
+    r = await fetch(AI_ENDPOINT + model + ':generateContent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': aiKey() },
+      body: JSON.stringify(payload)
+    });
+  } catch (e) { return { ok: false, status: 0, json: null }; }
+  let j = null;
+  try { j = await r.json(); } catch (e) { j = null; }
+  return { ok: r.ok, status: r.status, json: j };
+}
+/* بيجرب الموديل الحالي، ولو مش موجود بيجرب اللي بعده ويفتكره */
+async function aiAsk(payload) {
+  const start = Math.max(0, AI_MODELS.indexOf(AI_MODEL));
+  const order = AI_MODELS.slice(start).concat(AI_MODELS.slice(0, start));
+  let last = null;
+  for (let i = 0; i < order.length; i++) {
+    const res = await aiRaw(order[i], payload);
+    if (res.ok) {
+      if (order[i] !== AI_MODEL) aiModelSet(order[i]);
+      return { ok: true, text: aiTextOf(res.json), json: res.json, model: order[i] };
+    }
+    last = res;
+    const bad = res.status === 404 || (res.status === 400 && /model|not found|not supported/i.test(String(((res.json || {}).error || {}).message || '')));
+    if (!bad) break;
+  }
+  return { ok: false, err: aiErrOf(last), status: last ? last.status : 0 };
+}
+async function aiTest() {
+  if (!aiKey()) { toast('مفيش مفتاح محفوظ'); return; }
+  toast('بختبر المفتاح…');
+  const r = await aiAsk({
+    contents: [{ role: 'user', parts: [{ text: 'اكتب كلمة واحدة: تمام' }] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 64 }
+  });
+  if (r.ok) toast('المفتاح شغال (' + r.model + ')');
+  else toast(r.err);
+}
+/* عرض الأرقام الكبيرة: مخفي أول ما التطبيق يفتح، وبيفضل ظاهر للجلسة بس (مش محفوظ) */
+let SHOW = false;
+const STAR = '★★★★';
+const bigNum = n => (SHOW ? fmt(n) : STAR);
+const eyeBtn = () => `<button class="eye" data-act="toggleShow" aria-label="${SHOW ? 'إخفاء الأرقام' : 'إظهار الأرقام'}">${SHOW ? I.eyeoff : I.eye}</button>`;
 function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 function ymOf(s) { return String(s).slice(0, 7); }
 function parseYmd(s) { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); }
@@ -567,6 +654,8 @@ const I = {
   down2: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v13M6.5 11.5 12 17l5.5-5.5M4.5 20h15"/></svg>',
   send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4 3.6 10.4l6.6 2.4 2.4 6.6L20 4Z"/><path d="M10.2 12.8 20 4"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6c0 4-3.8 7.2-8.5 7.2-1 0-2-.15-2.9-.42L4 20.5l1.2-3.6C3.8 15.5 3 13.6 3 11.6 3 7.6 6.8 4.4 11.5 4.4s9 3.2 9 7.2Z"/><path d="M8.4 11.6h.01M11.9 11.6h.01M15.4 11.6h.01"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 12s3.4-6.2 9.4-6.2S21.4 12 21.4 12s-3.4 6.2-9.4 6.2S2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="2.7"/></svg>',
+  eyeoff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4.4 20 20"/><path d="M9.6 6.1A9.7 9.7 0 0 1 12 5.8c6 0 9.4 6.2 9.4 6.2a17 17 0 0 1-2.9 3.6M6.3 7.7A17.2 17.2 0 0 0 2.6 12S6 18.2 12 18.2c1 0 1.9-.2 2.7-.5"/><path d="M9.9 10a2.7 2.7 0 0 0 3.9 3.8"/></svg>',
   up2: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V7M6.5 12.5 12 7l5.5 5.5M4.5 4h15"/></svg>'
 };
 /* التصنيفات = بيانات محفوظة في S.settings.cats، مش كود.
@@ -629,7 +718,7 @@ function debtSum(ym) { return sum(txOfMonth(ym).filter(isDebtPay)); }
 /* ============ state ============ */
 const KEY = 'masareef.v1';          // نفس المفتاح القديم: بياناته اللي على تليفونه بتتقري زي ما هي
 const SCHEMA = 3;
-const BUILD = 'مصاريفي · نسخة 2 · 29 ديسمبر 2026';
+const BUILD = 'مصاريفي · نسخة 3 · 29 ديسمبر 2026';
 const blank = () => ({ v: SCHEMA, settings: { budget: 0 }, tx: [], debts: [], chat: [], ctx: null, meta: { cloudAt: 0, cloudErr: '' } });
 const STORE = makeStore(OPTS.storage);
 function makeStore(ad) {
@@ -902,6 +991,15 @@ const NAV = [
 function go(view) { R.view = view; if (view === 'log') R.month = R.month || ymd(new Date()).slice(0, 7); render(); window.scrollTo({ top: 0 }); }
 function render() {
   app.className = 'wrap' + (R.view === 'home' || R.view === 'log' ? '' : ' no-dock');
+  const fab = $('#fabSlot');
+  if (fab) {
+    fab.innerHTML = I.chat;
+    fab.setAttribute('role', 'button');
+    fab.setAttribute('aria-label', 'اسأل المساعد');
+    fab.setAttribute('data-act', 'go');
+    fab.setAttribute('data-view', 'ask');
+    fab.classList.toggle('hide', R.view === 'ask');
+  }
   nav.innerHTML = NAV.map(n => `<button data-act="go" data-view="${n.k}" class="${R.view === n.k ? 'active' : ''}">${n.icon}<span>${n.name}</span></button>`).join('');
   if (R.view === 'home') app.innerHTML = viewHome();
   else if (R.view === 'log') app.innerHTML = viewLog();
@@ -938,20 +1036,20 @@ function viewHome() {
          <div class="hero-label">صرفت في ${MONTHS[now.getMonth()]}</div>
          <button class="pill" data-act="settings">الميزانية ${fmt(budget)}</button>
        </div>
-       <div class="hero-amount"><span class="v num">${fmt(spent)}</span><span class="u">جنيه</span></div>
-       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">+ ديون <b class="num" style="color:var(--ink)">${fmt(debtHome)}</b> جنيه — محسوبة لوحدها</div>` : ''}
+       <div class="hero-amount"><span class="v num">${bigNum(spent)}</span><span class="u">جنيه</span>${eyeBtn()}</div>
+       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">+ ديون <b class="num" style="color:var(--ink)">${bigNum(debtHome)}</b> جنيه — محسوبة لوحدها</div>` : ''}
        <div class="bar"><i class="${spent > budget ? 'over' : ''}" style="width:${Math.min(100, pct)}%"></i></div>
        <div class="hero-foot">
-         <div class="rest ${rest < 0 ? 'neg' : ''}">${rest < 0 ? 'عديت بـ ' + fmt(-rest) : 'متبقي ' + fmt(rest)} جنيه</div>
+         <div class="rest ${rest < 0 ? 'neg' : ''}">${rest < 0 ? 'عديت بـ ' + bigNum(-rest) : 'متبقي ' + bigNum(rest)} جنيه</div>
          <div class="pct"><span class="num">${pct}%</span> من الميزانية</div>
        </div>
-       ${rest > 0 ? `<div class="small" style="margin-top:10px;text-align:center">يعني <b style="color:var(--green)">${fmt(Math.round(perDay))} جنيه</b> في اليوم لآخر الشهر (فاضل ${daysLeft} يوم)</div>` : ''}`
+       ${rest > 0 ? `<div class="small" style="margin-top:10px;text-align:center">يعني <b style="color:var(--green)">${bigNum(Math.round(perDay))} جنيه</b> في اليوم لآخر الشهر (فاضل ${daysLeft} يوم)</div>` : ''}`
     : `<div class="hero-top">
          <div class="hero-label">صرفت في ${MONTHS[now.getMonth()]}</div>
          <button class="pill" data-act="settings" style="background:var(--green-soft);color:var(--green);font-weight:700">حدد الميزانية</button>
        </div>
-       <div class="hero-amount"><span class="v num">${fmt(spent)}</span><span class="u">جنيه</span></div>
-       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">+ ديون <b class="num" style="color:var(--ink)">${fmt(debtHome)}</b> جنيه — محسوبة لوحدها</div>` : ''}
+       <div class="hero-amount"><span class="v num">${bigNum(spent)}</span><span class="u">جنيه</span>${eyeBtn()}</div>
+       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">+ ديون <b class="num" style="color:var(--ink)">${bigNum(debtHome)}</b> جنيه — محسوبة لوحدها</div>` : ''}
        <div class="bar"><i style="width:0%"></i></div>
        <div class="hero-foot"><div class="pct">حدد ميزانية الشهر عشان أعرف أقولك فاضل كام</div></div>`;
   return `
@@ -1073,7 +1171,11 @@ function openSheet(html) {
   sheetRoot.append(backEl, sheetEl);
   toastEl.classList.add('sheet-open');
   if (ROOT === document) document.body.style.overflow = 'hidden';
-  requestAnimationFrame(() => { backEl.classList.add('on'); sheetEl.classList.add('on'); });
+  const b0 = backEl, s0 = sheetEl;
+  requestAnimationFrame(() => {
+    if (!b0 || !s0 || !b0.isConnected || !s0.isConnected) return;
+    b0.classList.add('on'); s0.classList.add('on');
+  });
 }
 function closeSheet(instant) {
   const b = backEl, s = sheetEl;
@@ -1298,9 +1400,9 @@ function viewLog() {
   </div>
   <div class="month-total">
     <div class="lbl">إجمالي المصروف</div>
-    <div class="amt"><span class="v num">${fmt(spent)}</span><span class="u">جنيه</span></div>
-    ${debtMo > 0 ? `<div class="small" style="margin-top:6px">+ ديون <b class="num" style="color:var(--ink)">${fmt(debtMo)}</b> جنيه — محسوبة لوحدها</div>` : ''}
-    ${inc > 0 ? `<div class="small" style="margin-top:6px">دخل الشهر <b style="color:var(--green)">${fmt(inc)} جنيه</b> · الصافي <b>${fmt(inc - spent)} جنيه</b></div>` : ''}
+    <div class="amt"><span class="v num">${bigNum(spent)}</span><span class="u">جنيه</span>${eyeBtn()}</div>
+    ${debtMo > 0 ? `<div class="small" style="margin-top:6px">+ ديون <b class="num" style="color:var(--ink)">${bigNum(debtMo)}</b> جنيه — محسوبة لوحدها</div>` : ''}
+    ${inc > 0 ? `<div class="small" style="margin-top:6px">دخل الشهر <b style="color:var(--green)">${bigNum(inc)} جنيه</b> · الصافي <b>${bigNum(inc - spent)} جنيه</b></div>` : ''}
   </div>
   ${cats.length ? `<div class="card" style="margin-top:16px">
     <div class="card-title" style="margin-bottom:16px">التصنيفات</div>
@@ -1365,7 +1467,7 @@ function viewDebts() {
   </div>
   <div class="card total-card">
     <div class="lbl">إجمالي المتبقي ${tabName}</div>
-    <div class="amt"><span class="v num">${fmt(total)}</span><span class="u">جنيه</span></div>
+    <div class="amt"><span class="v num">${bigNum(total)}</span><span class="u">جنيه</span>${eyeBtn()}</div>
   </div>
   ${list.length ? cards : `<div class="card" style="margin-top:14px"><div class="empty"><b>مفيش ديون ${tabName}</b>اضغط + فوق وسجل أول دين</div></div>`}
   <button class="cta ghost" data-act="addDebt">${I.plus} ضيف دين</button>`;
@@ -1720,6 +1822,19 @@ function openSettings() {
         <div class="hint">بتتطبق على كل الشهور. سيبه فاضي لو مش عايز ميزانية.</div>
       </div>
       <button class="cta" style="margin-top:0" data-act="saveBudget">حفظ الميزانية</button>
+
+      <div class="divider"></div>
+      <div class="card-title">مساعد Gemini</div>
+      <div class="card-sub">المفتاح بيتحفظ على تليفونك انت بس. مش في الكود، ومش في النسخة الاحتياطية، ومش بيتبعت لحد غير Google.</div>
+      ${aiKey()
+        ? `<div class="hint" style="color:var(--ink)">المفتاح متحفظ على الجهاز ده (${aiKeyTail()})</div>
+           <div class="f-row two" style="margin-top:10px">
+             <button class="mini" style="height:48px" data-act="aiTest">جرّب المفتاح</button>
+             <button class="mini" style="height:48px;color:var(--red)" data-act="aiClear">امسح المفتاح</button>
+           </div>`
+        : `<div class="f-row" style="margin-top:4px"><input id="aiKeyIn" type="password" placeholder="الصق المفتاح هنا" autocomplete="off" spellcheck="false" dir="ltr" style="text-align:left;max-width:none;width:100%"></div>
+           <button class="mini green" style="height:48px;width:100%;margin-top:10px" data-act="aiSave">حفظ المفتاح</button>`}
+      <div class="hint">تجيب المفتاح من aistudio.google.com ← Get API key. بيدخل هنا مرة واحدة وبس، وبيفضل على جهازك.</div>
 
       <div class="divider"></div>
       <div class="card-title">التصنيفات</div>
@@ -2476,6 +2591,7 @@ ROOT.addEventListener('click', async ev => {
   const act = el.getAttribute('data-act');
   switch (act) {
     case 'go': go(el.getAttribute('data-view')); break;
+    case 'toggleShow': SHOW = !SHOW; render(); break;
     case 'add': openAdd(null); break;
     case 'editTx': { const t = S.tx.find(x => x.id === el.getAttribute('data-id')); if (t) openAdd(t); break; }
     case 'key': keyPress(el.getAttribute('data-k')); break;
@@ -2528,6 +2644,19 @@ ROOT.addEventListener('click', async ev => {
       ROOT.querySelectorAll('[data-act="debtKind"]').forEach(b => b.classList.toggle('on', b.getAttribute('data-k') === D.k));
       break;
     case 'settings': openSettings(); break;
+    case 'aiSave': {
+      const inp = $('#aiKeyIn');
+      const k = inp ? inp.value.trim() : '';
+      if (k.length < 20) { toast('المفتاح شكله ناقص'); break; }
+      aiSetKey(k); toast('اتحفظ المفتاح على الجهاز'); closeSheet(); setTimeout(openSettings, 300);
+      break;
+    }
+    case 'aiTest': aiTest(); break;
+    case 'aiClear': {
+      if (!(await askConfirm('تمسح مفتاح Gemini من الجهاز؟ الشات الحر هيقف لحد ما تحطه تاني.'))) return;
+      aiSetKey(''); toast('اتمسح'); closeSheet(); setTimeout(openSettings, 300);
+      break;
+    }
     case 'saveBudget': saveBudget(); break;
     case 'export': exportData(false); break;
     case 'share': exportData(true); break;
