@@ -1,0 +1,713 @@
+/* مصاريفي — عقل الشات (نسخة ١)
+   دوال بس: مفيش شبكة، مفيش موديل، مفيش كتابة في الجهاز غير روابط الكلمة ← البند اللي اتعلمها.
+   اللي بره بيدخل: النص + الحالة (بيانات + سؤال معلّق). اللي بيرجع: {reply, actions, pending}.
+   الأرقام كلها بتتحسب هنا من state.data — مفيش رقم من بره. */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.ChatEngine = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  /* ============ ١) تنظيف الكلام ============ */
+  var AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+  var FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+
+  function normalise(text) {
+    var s = String(text == null ? '' : text);
+    s = s.replace(/[٠-٩]/g, function (d) { return String(AR_DIGITS.indexOf(d)); });
+    s = s.replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); });
+    s = s.replace(/[\u064B-\u0652\u0670\u0640]/g, '');      // تشكيل + تطويل
+    s = s.replace(/[أإآٱ]/g, 'ا');
+    s = s.replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
+    s = s.replace(/ة/g, 'ه');
+    s = s.replace(/ى/g, 'ي');
+    s = s.replace(/[^\p{L}\p{N}.\s]/gu, ' ');               // ترقيم ورموز ← مسافة
+    s = s.replace(/(^|\s)ب(?=\d)/g, '$1');      /* بـ٤٥ ← ٤٥ */
+    s = s.replace(/\s+/g, ' ').trim();
+    return s;
+  }
+  /* شكل للمطابقة بس: تكرار الحرف بيتقلّم (حلوووو = حلو) */
+  function fold(word) {
+    return String(word || '').replace(/(.)\1{2,}/g, '$1$1');
+  }
+  function tokens(text) {
+    var n = normalise(text);
+    return n ? n.split(' ') : [];
+  }
+  function has(list, text) {
+    var t = tokens(text), f = t.map(fold);
+    for (var i = 0; i < list.length; i++) {
+      var w = fold(list[i]);
+      if (f.indexOf(w) >= 0) return true;
+    }
+    return false;
+  }
+
+  /* ============ ٢) قراءة المبلغ ============ */
+  var NUM = {
+    'واحد': 1, 'واحده': 1, 'اتنين': 2, 'اثنين': 2, 'تنين': 2, 'تلاته': 3, 'تلات': 3, 'ثلاثه': 3,
+    'اربعه': 4, 'اربع': 4, 'خمسه': 5, 'خمس': 5, 'سته': 6, 'ست': 6, 'سبعه': 7, 'سبع': 7,
+    'تمانيه': 8, 'تمنيه': 8, 'تمن': 8, 'تسعه': 9, 'تسع': 9, 'عشره': 10, 'عشر': 10,
+    'عشرين': 20, 'تلاتين': 30, 'تلاتيين': 30, 'اربعين': 40, 'خمسين': 50, 'ستين': 60,
+    'سبعين': 70, 'تمانين': 80, 'تسعين': 90,
+    'ميه': 100, 'مية': 100, 'مايه': 100, 'مئه': 100, 'ميتين': 200, 'متين': 200,
+    'تلتميه': 300, 'تلتمية': 300, 'ربعميه': 400, 'خمسميه': 500, 'خمسميت': 500,
+    'ستميه': 600, 'سبعميه': 700, 'تمنميه': 800, 'تسعميه': 900,
+    'الف': 1000, 'ألف': 1000, 'الفين': 2000, 'مليون': 1000000
+  };
+  var VAGUE = ['شويه', 'كتير', 'حاجه', 'حاجات', 'مبلغ', 'كام', 'قد', 'ايه', 'فلوس', 'مصاريف', 'حوالين', 'تقريبا'];
+  var JOINERS = ['و', 'او', 'بـ', 'ب', 'حوالي', 'نحو', 'يساوي'];
+  var FRACTIONS = { 'ونص': 0.5, 'نص': 0.5, 'وربع': 0.25, 'ربع': 0.25, 'وتلات': 0.33 };
+
+  function normNumWord(w) { return fold(String(w || '').replace(/^و/, '')); }
+
+  /* بيرجع {ok:true, value} أو {ok:false, reason:'vague'|'multiple'|'none'|'range'} */
+  function parseAmount(text) {
+    var t = tokens(text);
+    if (!t.length) return { ok: false, reason: 'none' };
+    var digits = [], words = [], i, w, f;
+    for (i = 0; i < t.length; i++) {
+      w = t[i]; f = fold(w);
+      if (/^\d+(\.\d+)?$/.test(w)) { digits.push({ at: i, v: Number(w) }); continue; }
+      var fw2 = normNumWord(w);
+      if (fw2 === 'الاف' || fw2 === 'الالف') { words.push({ at: i, v: 1000, raw: 'الاف' }); continue; }
+      if (NUM[fw2] != null) words.push({ at: i, v: NUM[fw2], raw: fw2 });
+    }
+    /* أرقام مكتوبة */
+    if (digits.length) {
+      if (digits.length > 1) return { ok: false, reason: 'multiple' };
+      var d = digits[0], val = d.v;
+      if (String(Math.trunc(d.v)).length >= 7) return { ok: false, reason: 'range' };
+      for (var k = d.at + 1; k < t.length; k++) {
+        var nx = fold(t[k]);
+        if (nx === 'الف' || nx === 'الاف' || nx === 'k') { val = val * 1000; continue; }
+        if (nx === 'مليون') { val = val * 1000000; continue; }
+        if (FRACTIONS[nx] != null && /^(و?نص|و?ربع)$/.test(nx)) { val = val + FRACTIONS[nx]; continue; }
+        if (JOINERS.indexOf(nx) >= 0) continue;
+        break;
+      }
+      if (!(val > 0)) return { ok: false, reason: 'range' };
+      if (val > 1000000) return { ok: false, reason: 'range' };
+      return { ok: true, value: round2(val), at: d.at };
+    }
+    /* كلام */
+    if (!words.length) {
+      for (i = 0; i < t.length; i++) if (VAGUE.indexOf(fold(t[i])) >= 0) return { ok: false, reason: 'vague' };
+      return { ok: false, reason: 'none' };
+    }
+    var val2 = 0, cluster = 0, prevAt = -1, frac = 0, sawBig = false;
+    for (i = 0; i < words.length; i++) {
+      var it = words[i];
+      if (prevAt >= 0 && it.at - prevAt > 1) {
+        /* بينهم كلمة مش وصلة ← مبلغين */
+        var between = t.slice(prevAt + 1, it.at).filter(function (x) { return JOINERS.indexOf(fold(x)) < 0; });
+        if (between.length) return { ok: false, reason: 'multiple' };
+      }
+      var v = it.v;
+      if (it.raw === 'الاف' || it.raw === 'الف') { cluster = (cluster || 1) * 1000; val2 = cluster; sawBig = true; }
+      else if (v >= 1000) { cluster = cluster + v; val2 = cluster; sawBig = true; }
+      else { cluster = cluster + v; val2 = cluster; }
+      prevAt = it.at;
+    }
+    /* ونص / وربع */
+    for (i = 0; i < t.length; i++) {
+      var fw = fold(t[i]);
+      if (/^ونص$/.test(fw) || /^وربع$/.test(fw)) frac = FRACTIONS[fw];
+    }
+    val2 = val2 + frac;
+    if (!(val2 > 0)) return { ok: false, reason: 'range' };
+    if (val2 > 1000000) return { ok: false, reason: 'range' };
+    return { ok: true, value: round2(val2) };
+  }
+  function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function daysWord(n) { n = Number(n) || 0; return n === 1 ? 'يوم' : (n === 2 ? 'يومين' : (n <= 10 ? n + ' أيام' : n + ' يوم')); }
+
+  /* ============ ٣) الأفعال والكلمات ============ */
+  var VERB_OUT = ['صرفت', 'دفعت', 'اشتريت', 'كلت', 'شربت', 'رحت', 'خدت', 'اخدت', 'سلفت', 'حجزت', 'ركبت', 'سددت', 'طلعت', 'دفعت'];
+  var VERB_IN = ['قبضت', 'وصلني', 'استلمت', 'دخل', 'جالي', 'اخدت', 'استلفت', 'كسبت'];
+  var VERB_FUTURE = ['هشتري', 'اشتري', 'هجيب', 'اجيب', 'ناوي', 'عايز', 'محتاج', 'هصرف', 'بفكر'];
+
+  var CATS = [
+    { id: 'food', name: 'أكل', kw: ['اكل', 'فطار', 'فطور', 'غدا', 'غداء', 'عشا', 'عشاء', 'كشري', 'فول', 'طعميه', 'ساندوتش', 'ساندويتش', 'برجر', 'بيتزا', 'فراخ', 'لحمه', 'رز', 'مكرونه', 'عصير', 'قهوه', 'شاي', 'نسكافيه', 'حلو', 'حلويات', 'ايس', 'كريم', 'مطعم', 'دليفري', 'سفره', 'وجبه', 'شاورما', 'فطير'] },
+    { id: 'transport', name: 'مواصلات', kw: ['تاكسي', 'اوبر', 'كريم', 'مشوار', 'مترو', 'اتوبيس', 'باص', 'ميكروباص', 'تكتك', 'توكتوك', 'بنزين', 'سولار', 'تذكره', 'قطار', 'طيارة', 'طياره', 'مواصلات', 'سواق', 'اوبر'] },
+    { id: 'market', name: 'ماركت', kw: ['ماركت', 'بقاله', 'خضار', 'فاكهه', 'بيض', 'لبن', 'جبنه', 'عيش', 'مياه', 'ميه', 'بقالة'] },
+    { id: 'home', name: 'بيت', kw: ['ايجار', 'اثاث', 'كرسي', 'سجاده', 'صابون', 'منظفات', 'موبليه', 'ستاير', 'سرير'] },
+    { id: 'bills', name: 'فواتير', kw: ['فاتوره', 'كهربا', 'غاز', 'نت', 'اشتراك', 'باقه', 'رصيد', 'تليفون', 'ارضي', 'انترنت'] },
+    { id: 'health', name: 'صحة', kw: ['دوا', 'دواء', 'صيدليه', 'دكتور', 'دكتوره', 'عياده', 'مستشفي', 'تحليل', 'اشعه', 'سنان', 'اسنان', 'نظاره', 'علاج', 'كشف'] },
+    { id: 'fun', name: 'ترفيه', kw: ['سينما', 'فيلم', 'لعبه', 'خروجه', 'حفله', 'ملاهي', 'بلايستيشن', 'نتفليكس', 'فسحه', 'قهوة'] },
+    { id: 'edu', name: 'تعليم', kw: ['كورس', 'كتاب', 'كتب', 'دوره', 'محاضره', 'جامعه', 'مدرسه', 'ملازم', 'امتحان', 'دروس'] },
+    { id: 'work', name: 'شغل', kw: ['شغل', 'شحن', 'مكتب', 'طباعه', 'اوراق', 'ادوات'] },
+    { id: 'maint', name: 'صيانة', kw: ['صيانه', 'تصليح', 'ميكانيكي', 'كهربائي', 'سباك', 'قطع', 'غيار', 'زيت', 'كاوتش', 'سمكري', 'نجار'] },
+    { id: 'shop', name: 'مشتريات', kw: ['هدوم', 'تيشيرت', 'بنطلون', 'جزمة', 'جزمه', 'شنطه', 'موبايل', 'لابتوب', 'سماعه', 'شاحن', 'مشتريات', 'قميص', 'جاكيت'] },
+    { id: 'personal', name: 'شخصي', kw: ['حلاق', 'كوافير', 'برفان', 'عطر', 'مستلزمات', 'شخصي', 'حمام'] },
+    { id: 'transfer', name: 'تحويلات', kw: ['حولت', 'تحويل', 'انستاباي', 'فودافون', 'كاش', 'بنكي', 'محفظه'] },
+    { id: 'debt', name: 'ديون', kw: ['سلفه', 'دين', 'قسط', 'اقساط', 'قرض', 'جمعيه'] }
+  ];
+  var AMBIG = { 'قهوه': ['food', 'fun'], 'مياه': ['market', 'bills'], 'ميه': ['market', 'bills'], 'تليفون': ['bills', 'shop'], 'لحمه': ['food', 'market'] };
+  var CAT_BY_ID = {}; CATS.forEach(function (c) { CAT_BY_ID[c.id] = c; });
+  /* كل الكلمات بتتطبع بنفس شكل التنظيف عشان المطابقة تبقى على شكل واحد */
+  CATS.forEach(function (c) { c.kw = c.kw.concat([c.name]).map(function (k) { return fold(normalise(k)); }); });
+  (function () {
+    var extra = { bills: ['فواتير', 'فاتوره'], fun: ['ترفيه', 'فسح'], edu: ['تعليم', 'مصاريف دراسه'], health: ['صحه'], market: ['سوبر ماركت', 'بقاله'] };
+    Object.keys(extra).forEach(function (id) {
+      var c = CAT_BY_ID[id]; if (!c) return;
+      extra[id].forEach(function (w) { var f = fold(normalise(w)); if (c.kw.indexOf(f) < 0) c.kw.push(f); });
+    });
+  })();
+  (function () {
+    var a2 = {};
+    Object.keys(AMBIG).forEach(function (k) { a2[fold(normalise(k))] = AMBIG[k]; });
+    AMBIG = a2;
+  })();
+
+  function catFromText(text, links) {
+    var t = tokens(text).map(fold);
+    var hits = [];
+    for (var i = 0; i < t.length; i++) {
+      var w = t[i];
+      if (/^\d+(\.\d+)?$/.test(w) || NUM[w] != null || NUM[normNumWord(w)] != null) continue;  /* كلمة رقم مش بند */
+      if (links && links[w]) { hits.push({ id: links[w], at: i, strong: true }); continue; }
+      if (AMBIG[w]) { hits.push({ id: AMBIG[w][0], alt: AMBIG[w][1], at: i, ambiguous: true }); continue; }
+      var bare = w.replace(/^ال/, ''), bare2 = w.replace(/^لل/, '');
+      for (var j = 0; j < CATS.length; j++) {
+        if (CATS[j].kw.indexOf(w) >= 0 ||
+            (bare !== w && CATS[j].kw.indexOf(bare) >= 0) ||
+            (bare2 !== w && CATS[j].kw.indexOf(bare2) >= 0)) { hits.push({ id: CATS[j].id, at: i }); break; }
+      }
+    }
+    if (!hits.length) return null;
+    var h = hits[hits.length - 1];
+    return { id: h.id, alt: h.alt || null, ambiguous: !!h.ambiguous };
+  }
+  /* ============ ٤) النوايا ============ */
+  var SMALL = [
+    { re: /^(عامل ايه|عامله ايه|اخبارك|ايه اخبارك|ازيك|ازيك يا|اخبارك ايه)/, reply: 'تمام الحمد لله، إنت عامل ايه؟ … لو حابب نبدأ، قوللي صرفت إيه النهاردة.' },
+    { re: /^(صباح الخير|صباح الفل|صباح النور)/, reply: 'صباح الفل. … تحب نبدأ بيومك؟' },
+    { re: /^(مساء الخير|مسا الخير|مساء الفل|مساء النور)/, reply: 'مساء الجمال. … عندك حاجة تتسجل؟' },
+    { re: /^(شكرا|شكرا جدا|متشكر|تسلم|تسلم ايدك|الله ينور)/, reply: 'العفو، ده شغلي. … في حاجة تانية؟' },
+    { re: /^(تصبح علي خير|تصبح علي خير|يلا باي|سلام)/, reply: 'وإنت من أهله. … بكرة نتكلم في مصاريفك.' },
+    { re: /^(هههه|ههه|😂|😄|😀)/, reply: 'هههه. … قوللي بقى صرفت إيه النهاردة.' },
+    { re: /^(انت مين|مين انت|بتعمل ايه|انت بتعمل ايه)/, reply: 'أنا مساعد مصاريفك — بسجل وأحسب وأجاوب على أسئلتك في الفلوس.' },
+    { re: /^(تمام|ماشي|طيب|اوك|اوكي|حاضر|خلاص)$/, reply: 'ماشي. … قوللي لما تحتاج حاجة.' }
+  ];
+  var MONEY_WORDS = ['صرفت', 'دفعت', 'اشتريت', 'كلت', 'شربت', 'قبضت', 'سلفت', 'استلفت', 'دين', 'قسط', 'جنيه', 'مرتب', 'كام', 'باقي', 'فاضل', 'مصاريف', 'حوش', 'جمعيه'];
+  var OUT_OF_SCOPE_REPLY = 'أنا للفلوس بس — مش هقدر أفيدك في ده. … تحب تشوف صرفت كام النهاردة؟';
+  var OUT_OF_SCOPE_REPLY_2 = 'مش شغلي بصراحة. … عندك حاجة تتسجل؟';
+
+  function isSmall(t) {
+    for (var i = 0; i < SMALL.length; i++) if (SMALL[i].re.test(t)) return SMALL[i].reply;
+    return null;
+  }
+  function hasMoneyWord(t) {
+    for (var i = 0; i < MONEY_WORDS.length; i++) if (t.indexOf(MONEY_WORDS[i]) >= 0) return true;
+    return false;
+  }
+  function dateOf(text, today) {
+    var t = tokens(text);
+    var base = parseYmd(today || '2026-12-29');
+    function shift(n) { var d = new Date(base.getTime()); d.setDate(d.getDate() - n); return ymdOf(d); }
+    if (t.indexOf('امبارح') >= 0 || t.indexOf('امس') >= 0) return shift(1);
+    if (t.indexOf('اول') >= 0 && t.indexOf('امبارح') >= 0) return shift(2);
+    for (var i = 0; i < t.length; i++) {
+      var m = t[i].match(/^(\d{1,2})[\/.-](\d{1,2})$/);
+      if (m) return base.getFullYear() + '-' + pad2(Number(m[2])) + '-' + pad2(Number(m[1]));
+    }
+    return ymdOf(base);
+  }
+  function parseYmd(s) { var p = String(s || '').split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])); }
+  function ymdOf(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  var PARTY_STOP = ['من', 'ل', 'الي', 'علي', 'مع', 'سلفت', 'استلفت', 'وصلني', 'قبضت', 'جنيه', 'بـ'];
+  function partyOf(text) {
+    var t = tokens(text);
+    for (var i = 0; i < t.length - 1; i++) {
+      if (t[i] === 'من' || t[i] === 'ل' || t[i] === 'الي' || t[i] === 'لـ') {
+        var w = t[i + 1];
+        if (!w || /^\d/.test(w) || NUM[fold(w)] != null || PARTY_STOP.indexOf(w) >= 0) continue;
+        var c = catFromText(w, null);
+        if (c) continue;
+        return w;
+      }
+    }
+    /* «سلفت مصطفى ٢٠٠» — الاسم بعد الفعل على طول */
+    for (var j = 0; j < t.length - 1; j++) {
+      if (t[j] === 'سلفت') {
+        var n = t[j + 1];
+        if (n && !/^\d/.test(n) && NUM[fold(n)] == null && !catFromText(n, null)) return n;
+      }
+    }
+    return null;
+  }
+  function recurringOf(text) {
+    var t = normalise(text);
+    if (/كل يوم|يوميا|كل يومين/.test(t)) return 'daily';
+    if (/كل اسبوع|اسبوعيا/.test(t)) return 'weekly';
+    if (/كل شهر|شهريا|كل اول شهر/.test(t)) return 'monthly';
+    return null;
+  }
+
+  /* النية بالترتيب */
+  function classifyIntent(text, state) {
+    var raw = String(text || '').trim();
+    var t = normalise(raw);
+    var amt = parseAmount(raw);
+    var slots = {
+      amount: amt.ok ? amt.value : null,
+      amountReason: amt.ok ? null : amt.reason,
+      cat: catFromText(raw, state && state.links) || null,
+      party: partyOf(raw),
+      date: dateOf(raw, state && state.data && state.data.today),
+      recurring: recurringOf(raw),
+      text: raw
+    };
+    var money = hasMoneyWord(t) || amt.ok;
+    var small = isSmall(t);
+    if (small && !money) return { intent: 'smalltalk', slots: slots, reply: small };
+
+    if (/^(الغي|بلاش|سيبك|سيبه|كمل|مش مهم)$/.test(t)) return { intent: 'cancel', slots: slots };
+    if (/(امسح|الغي|شيل|احذف|عدل|غير)/.test(t)) return { intent: 'edit', slots: slots };
+    /* سيناريو */
+    if (/(جمعيه)/.test(t)) return { intent: 'scenario_jameya', slots: slots };
+    if (/(قسط ولا كاش|كاش ولا قسط|اقساط ولا كاش)/.test(t)) {
+      if (!slots.amount) {
+        var ns = (t.match(/\d+/g) || []).map(Number);
+        var mo0 = t.match(/(\d+)\s*شهر/), nn0 = mo0 ? Number(mo0[1]) : 0, pr0 = 0;
+        ns.forEach(function (x) { if (x !== nn0 && x > pr0) pr0 = x; });
+        if (pr0) slots.amount = pr0;
+      }
+      return { intent: 'scenario_cash_vs_inst', slots: slots };
+    }
+    if (/(حاجات كتير|هصرف كتير|عايز اصرف كتير|مصاريف كتير الشهر)/.test(t)) return { intent: 'scenario_bulk', slots: slots };
+    if (/(احوش|اوفر|هدف|عايز اوصل لـ|عايز اجمع)/.test(t)) return { intent: 'scenario_save', slots: slots };
+    if (/(لو |اقدر|هقدر|هشتري|اشتري(?!ت)|هجيب|اجيب|ناوي|محتاج اشتري|عايز اشتري|عايز اجيب)/.test(t)) return { intent: 'scenario_buy', slots: slots };
+    if (/(قارن|الفرق بين|اكتر من الشهر|اقل من الشهر|الشهر اللي فات)/.test(t)) return { intent: 'compare', slots: slots };
+    /* ديون وسلف */
+    if (/(استلفت|سلفت من|خدت سلفه)/.test(t)) return { intent: 'record_borrow', slots: slots };
+    if (/(سلفت|اديته سلفه|سلفته)/.test(t) && !/استلفت/.test(t)) return { intent: 'record_lend', slots: slots };
+    if (/(دين|مديون|عليا فلوس|ليا فلوس|عليا ديون)/.test(t)) return { intent: 'query_debt', slots: slots };
+    /* تسجيل */
+    if (/(قبضت|وصلني|استلمت|مرتب|راتب|جالي)/.test(t) && amt.ok) return { intent: 'record_in', slots: slots };
+    if (/(صرفت|دفعت|اشتريت|كلت|شربت|رحت|خدت|اخدت|حجزت|ركبت|سددت|طلعت)/.test(t) && amt.ok) return { intent: 'record_out', slots: slots };
+    /* فعل + أكتر من مبلغ ← يسأل أنهي مبلغ */
+    if (/(صرفت|دفعت|اشتريت|كلت|شربت|رحت|خدت|اخدت|حجزت|سددت|طلعت)/.test(t) && amt.reason === 'multiple') return { intent: 'record_out', slots: slots };
+    /* أسئلة */
+    if (/(فاضل|باقي|معايا|عندي|لسه)/.test(t) && /(كام|قد ايه)/.test(t)) return { intent: 'query_left', slots: slots };
+    if (/(كام|قد ايه|قد كده)/.test(t)) {
+      if (slots.cat) return { intent: 'query_category', slots: slots };
+      return { intent: 'query_total', slots: slots };
+    }
+    if (/(باقي|فاضل|معايا|عندي)/.test(t)) return { intent: 'query_left', slots: slots };
+    /* فعل من غير مبلغ ← يسأل بكام */
+    if (/(صرفت|دفعت|اشتريت|كلت|شربت|رحت|خدت|اخدت|حجزت|ركبت|سددت|طلعت)/.test(t)) return { intent: 'record_out', slots: slots };
+    if (amt.ok) return { intent: 'record_out', slots: slots };
+    if (small) return { intent: 'smalltalk', slots: slots, reply: small };
+    return { intent: 'out_of_scope', slots: slots };
+  }
+
+  /* ============ ٥) الأرقام من بياناته ============ */
+  function fmt(n) {
+    var v = Math.round((Number(n) || 0) * 100) / 100;
+    var s = String(Math.abs(v));
+    var parts = s.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '٬');
+    return (v < 0 ? '-' : '') + parts.join('.');
+  }
+  function monthsOf(data) {
+    var ms = (data && data.months) || [];
+    return ms.slice().sort(function (a, b) { return a.ym < b.ym ? 1 : -1; });
+  }
+  function avgOf(data) {
+    var ms = monthsOf(data).slice(0, 3);
+    var inc = 0, exp = 0, ni = 0, ne = 0;
+    ms.forEach(function (m) { if (m.income > 0) { inc += m.income; ni++; } if (m.spent > 0) { exp += m.spent; ne++; } });
+    return { avgIncome: ni ? inc / ni : 0, avgExpense: ne ? exp / ne : 0, months: Math.max(ni, ne) };
+  }
+  function surplusOf(data) { var a = avgOf(data); return round2(a.avgIncome - a.avgExpense); }
+  function monthNow(data) {
+    var ms = monthsOf(data);
+    var cur = ms.filter(function (m) { return m.ym === data.ym; })[0];
+    return cur || { ym: data.ym, spent: 0, income: 0 };
+  }
+  function leftOf(data) {
+    var cur = monthNow(data), a = avgOf(data);
+    var inc = cur.income > 0 ? cur.income : a.avgIncome;
+    var debts = Number(data.debtsThisMonth || 0);
+    return { left: round2(inc - cur.spent - debts), income: inc, spent: cur.spent, debts: debts, usedAvg: cur.income <= 0 };
+  }
+  function catTotal(data, id) {
+    var cur = monthNow(data);
+    return Number((cur.cats && cur.cats[id]) || 0);
+  }
+
+  /* ============ ٦) الردود ============ */
+  function replyRecord(slots, linkWord) {
+    var name = (CAT_BY_ID[slots.cat] && CAT_BY_ID[slots.cat].name) || 'شخصي';
+    return 'تمام، سجلت ' + fmt(slots.amount) + ' جنيه ' + name + '.';
+  }
+  function budgetLine(data, slots) {
+    var b = (data.budgets && data.budgets[slots.cat]) || null;
+    if (!b) return '';
+    var after = catTotal(data, slots.cat) + Number(slots.amount || 0);
+    if (after <= b) return '';
+    return '\nخلي بالك: ' + ((CAT_BY_ID[slots.cat] || {}).name || '') + ' هيعدي الميزانية بـ' + fmt(after - b) + ' جنيه.';
+  }
+  function repeatLine(slots) {
+    if (!slots.recurring) return '';
+    var w = slots.recurring === 'daily' ? 'يوم' : slots.recurring === 'weekly' ? 'أسبوع' : 'شهر';
+    return '\nتحب أعملهالك تلقائي كل ' + w + '؟';
+  }
+
+  /* ============ ٧) الحالة والسؤال المعلّق ============ */
+  var STATE_TTL = 30 * 60 * 1000;
+  function newState(data) {
+    return { data: data || null, pending: null, links: {}, turns: 0, lastAt: 0, sessionId: 's1', log: [], createdCats: [] };
+  }
+  function out(state, reply, extra) {
+    var r = { reply: reply, actions: (extra && extra.actions) || [], pending: state.pending || null };
+    if (extra && extra.pending !== undefined) { state.pending = extra.pending; r.pending = state.pending; }
+    state.log.push({ at: state.turns, reply: reply });
+    return r;
+  }
+  function ask(state, kind, question, held, extra) {
+    state.pending = {
+      kind: kind, question: question, reask: question,
+      held: held || {}, noProgress: 0, askedAt: state.turns,
+      sessionId: state.sessionId
+    };
+    return out(state, question, Object.assign({ actions: (extra && extra.actions) || [] }, { pending: state.pending }));
+  }
+  function isComplete(cls) {
+    if (!cls) return false;
+    if (cls.intent === 'smalltalk' || cls.intent === 'out_of_scope') return true;
+    if (cls.intent === 'query_total' || cls.intent === 'query_category' || cls.intent === 'query_left' || cls.intent === 'query_debt') return true;
+    if (cls.intent === 'compare') return true;
+    if (cls.intent.indexOf('scenario_') === 0) return true;
+    if (cls.intent === 'edit' || cls.intent === 'cancel') return true;
+    if (cls.intent.indexOf('record_') === 0 && cls.slots.amount) return true;
+    return false;
+  }
+
+  /* ============ ٨) الإجابة ============ */
+  function answer(state, text, nowMs) {
+    state = state || newState(null);
+    if (!state.links) state.links = {};
+    state.turns = (state.turns || 0) + 1;
+    var now = nowMs || Date.now();
+    var t = normalise(text);
+
+    if (state.pending) {
+      if ((state.lastAt && now - state.lastAt > STATE_TTL) || state.pending.sessionId !== state.sessionId) state.pending = null;
+    }
+    state.lastAt = now;
+
+    if (/^(الغي|بلاش|سيبك|سيبه|مش مهم|كمل)$/.test(t)) {
+      state.pending = null;
+      return out(state, 'خلاص سيبناها. قوللي لما تحتاج حاجة.', { pending: null });
+    }
+
+    var cls = classifyIntent(text, state);
+
+    if (state.pending) {
+      var used = consumePending(state, text, cls);
+      if (used) return used;
+      if (isComplete(cls)) state.pending = null;
+      else {
+        state.pending.noProgress = (state.pending.noProgress || 0) + 1;
+        if (state.pending.noProgress >= 3) {
+          state.pending = null;
+          return out(state, 'خلاص سيبناها. قوللي تاني لما تحب.', { pending: null });
+        }
+        return out(state, state.pending.reask, { pending: state.pending });
+      }
+    }
+    return handle(state, cls, text);
+  }
+
+  function consumePending(state, text, cls) {
+    var p = state.pending, held = p.held || {}, amt, cat, w;
+    if (p.kind === 'amount' || p.kind === 'which_amount') {
+      amt = parseAmount(text);
+      if (amt.ok) { held.amount = amt.value; p.held = held; return continueRecord(state, held, p); }
+      if (amt.reason === 'multiple') return out(state, 'في أكتر من مبلغ. أسجل كام؟', { pending: p });
+      return null;
+    }
+    if (p.kind === 'category') {
+      var c = catFromText(text, state.links);
+      if (c) { held.cat = c.id; p.held = held; return continueRecord(state, held, p); }
+      var STOPW = ['علي', 'على', 'في', 'من', 'الي', 'ل', 'ب', 'ده', 'دي', 'دا', 'كان', 'حاجه'];
+      w = tokens(text).filter(function (x) { return !/^\d/.test(x) && x.length > 1 && STOPW.indexOf(x) < 0; })[0];
+      if (w) {
+        held.pendingWord = w; p.held = held;
+        return ask(state, 'newcat', 'مفيش بند اسمه «' + w + '». أعمله وأسجل فيه ' + fmt(held.amount) + ' جنيه؟', held);
+      }
+      return null;
+    }
+    if (p.kind === 'newcat') {
+      var tt = tokens(text).join(' ');
+      if (/^(ايوه|اه|ايوة|ايوا|ماشي|تمام|اكيد|طبعا|يلا)/.test(tt)) {
+        var nm = held.pendingWord;
+        state.links[fold(nm)] = 'c_' + nm;
+        state.createdCats = (state.createdCats || []).concat([nm]);
+        state.pending = null;
+        return out(state, 'عملت بند «' + nm + '» وسجلت فيه ' + fmt(held.amount) + ' جنيه.', {
+          actions: [{ type: 'create_cat', name: nm, id: 'c_' + nm }, { type: 'add_tx', kind: held.type || 'out', amount: held.amount, cat: 'c_' + nm, catName: nm, date: held.date, note: held.text }], pending: null
+        });
+      }
+      if (/^(لا|لأ|مش|بلاش)/.test(tt)) {
+        held.cat = 'personal'; p.held = held;
+        state.pending = null;
+        return out(state, 'تمام، سجلتها في شخصي: ' + fmt(held.amount) + ' جنيه.', { actions: [{ type: 'add_tx', kind: held.type || 'out', amount: held.amount, cat: 'personal', date: held.date, note: held.text }], pending: null });
+      }
+      return null;
+    }
+    if (p.kind === 'party') {
+      w = tokens(text).filter(function (x) { return !/^\d/.test(x); })[0];
+      if (w) { held.party = w; p.held = held; return finishDebt(state, held, p); }
+      return null;
+    }
+    if (p.kind === 'cash_or_installments') {
+      var tc = normalise(text);
+      if (/(كاش|مره واحده|علي طول|علي بعضه|كله مره)/.test(tc)) { held.mode = 'cash'; p.held = held; return cashAdvice(state, held, p); }
+      if (/(قسط|اقساط|تقسيط|بالتقسيط)/.test(tc)) { held.mode = 'inst'; p.held = held; return ask(state, 'months', 'على كام شهر؟', held); }
+      return null;
+    }
+    if (p.kind === 'months') {
+      var m = normalise(text).match(/(\d+)/);
+      var n = m ? Number(m[1]) : (parseAmount(text).ok ? parseAmount(text).value : 0);
+      if (n > 0 && n <= 60) { held.months = n; p.held = held; return instAdvice(state, held, p); }
+      return out(state, 'كام شهر؟ اكتب رقم من ١ لـ٦٠.', { pending: p });
+    }
+    if (p.kind === 'price') {
+      amt = parseAmount(text);
+      if (amt.ok) {
+        held.price = amt.value; p.held = held;
+        var d = state.data || {}, av = avgOf(d), sp = round2(av.avgIncome - av.avgExpense);
+        if (!av.months || av.avgIncome <= 0) { state.pending = null; return out(state, 'لسه محتاج بيانات أكتر — سجّل دخلك ومصروفك شهر على الأقل وأنا أحسبها صح.', { pending: null }); }
+        if (sp <= 0) { state.pending = null; return out(state, 'متوسط مصروفك أكتر من دخلك، مفيش فايض أحوش منه. نبدأ نقلل مصروف الأول؟', { pending: null }); }
+        return ask(state, 'cash_or_installments', 'تمام. تدفع كاش ولا أقساط؟', held);
+      }
+      return null;
+    }
+    if (p.kind === 'jameya_share') {
+      amt = parseAmount(text);
+      if (amt.ok) { held.share = amt.value; p.held = held; return ask(state, 'jameya_months', 'على كام شهر، وهتقبض امتى؟', held); }
+      return null;
+    }
+    if (p.kind === 'jameya_months') {
+      var mm = normalise(text).match(/(\d+)/);
+      var cnt = mm ? Number(mm[1]) : 0;
+      if (cnt > 0 && cnt <= 60) { held.months = cnt; p.held = held; return jameyaAdvice(state, held, p); }
+      return out(state, 'على كام شهر؟ اكتب رقم.', { pending: p });
+    }
+    if (p.kind === 'bulk_total') {
+      amt = parseAmount(text);
+      if (amt.ok) { held.total = amt.value; p.held = held; return bulkAdvice(state, held, p); }
+      return null;
+    }
+    if (p.kind === 'goal') {
+      amt = parseAmount(text);
+      if (amt.ok) { held.target = amt.value; p.held = held; return saveAdvice(state, held, p); }
+      return null;
+    }
+    return null;
+  }
+
+  /* ============ ١١) التسجيل والسلف ============ */
+  function startRecord(state, cls, kind) {
+    var s = cls.slots;
+    var held = { type: kind, amount: s.amount, cat: s.cat ? s.cat.id : null, date: s.date, party: s.party, text: s.text, recurring: s.recurring };
+    if (s.amountReason === 'multiple') return ask(state, 'which_amount', 'في أكتر من مبلغ في الجملة. أسجل كام؟', held);
+    if (s.amountReason === 'vague') return ask(state, 'amount', 'شوية دي كام؟ اكتب المبلغ وأنا أسجله.', held);
+    return continueRecord(state, held, state.pending);
+  }
+  function continueRecord(state, held, p) {
+    if (!held.amount) return ask(state, 'amount', 'بكام؟ اكتب المبلغ وأنا أسجله.', held);
+    if (!held.cat) return ask(state, 'category', 'على إيه الـ' + fmt(held.amount) + '؟', held);
+    state.pending = null;
+    var name = (CAT_BY_ID[held.cat] && CAT_BY_ID[held.cat].name) || held.cat;
+    var acts = [{ type: 'add_tx', kind: held.type || 'out', amount: held.amount, cat: held.cat, catName: name, date: held.date, party: held.party, note: held.text }];
+    var reply = held.type === 'in' ? 'تمام، سجلت دخل ' + fmt(held.amount) + ' جنيه.' : 'تمام، سجلت ' + fmt(held.amount) + ' جنيه ' + name + '.';
+    reply += budgetLine(state.data || {}, held) + repeatLine(held);
+    if (held.party) reply += '\n(' + held.party + ')';
+    return out(state, reply, { actions: acts, pending: null });
+  }
+  function startDebt(state, cls, kind) {
+    var s = cls.slots;
+    var held = { type: kind, amount: s.amount, party: s.party, date: s.date, text: s.text };
+    if (!held.amount) return ask(state, 'amount', (kind === 'lend' ? 'سلفت كام؟' : 'استلفت كام؟'), held);
+    if (!held.party) return ask(state, 'party', (kind === 'lend' ? 'سلفت مين؟' : 'استلفت من مين؟'), held);
+    return finishDebt(state, held, state.pending);
+  }
+  function finishDebt(state, held, p) {
+    state.pending = null;
+    var what = held.type === 'lend' ? 'سلفة اديتها' : 'سلفة خدتها';
+    return out(state, 'تمام، سجلت ' + what + ' ' + fmt(held.amount) + ' جنيه' + (held.party ? ' لـ' + held.party : '') + '.', {
+      actions: [{ type: 'add_debt', kind: held.type, amount: held.amount, party: held.party, date: held.date }], pending: null
+    });
+  }
+
+  /* ============ ١٢) المستشار ============ */
+  function cashAdvice(state, held, p) {
+    state.pending = null;
+    var d = state.data || {}, av = avgOf(d), sp = round2(av.avgIncome - av.avgExpense);
+    var price = held.price || 0;
+    if (sp <= 0) return out(state, 'مفيش فايض شهري أحوش منه دلوقتي.', { pending: null });
+    var need = Math.max(1, Math.ceil(price / sp));
+    var fast = Math.ceil(price / Math.max(1, Math.min(need, 6)));
+    return out(state, 'فاضلك ' + fmt(sp) + ' في الشهر. لو حوشت ' + fmt(sp) + ' كل شهر، الـ' + fmt(price) + ' تاخد ' + need + ' شهر. لو عايزها أسرع، لازم تحوش ' + fmt(fast) + ' في الشهر.', { pending: null });
+  }
+  function instAdvice(state, held, p) {
+    state.pending = null;
+    var d = state.data || {}, av = avgOf(d), sp = round2(av.avgIncome - av.avgExpense);
+    var price = held.price || 0, n = held.months || 12;
+    var pay = round2(price / n), total = round2(pay * n);
+    var msg = 'القسط ' + fmt(pay) + ' في الشهر، وإجمالي ' + fmt(total) + '. فاضلك الشهر ' + fmt(sp) + '.';
+    if (pay >= sp) msg += ' يعني القسط لوحده هياخد الفاضل كله. مش مرتاح لكده.';
+    else if (pay > sp * 0.7) msg += ' ده أكتر من ٧٠٪ من فاضلك — هيضغط الشهر.';
+    else msg += ' ينفع، وهيفضل معاك ' + fmt(round2(sp - pay)) + ' في الشهر.';
+    return out(state, msg, { pending: null });
+  }
+  function bulkAdvice(state, held, p) {
+    state.pending = null;
+    var d = state.data || {}, l = leftOf(d), total = held.total || 0;
+    if (!avgOf(d).months) return out(state, 'لسه معنديش مصروف مسجل كفاية. سجّل كام عملية وأنا أحسبها.', { pending: null });
+    var msg = 'فاضل الشهر ' + fmt(l.left) + (d.daysLeft ? ' ولسه ' + daysWord(d.daysLeft) + '.' : '.');
+    if (total > l.left) msg += ' الـ' + fmt(total) + ' أكبر من الفاضل بـ' + fmt(round2(total - l.left)) + ' — لو صرفتهم هتقفل الشهر بالسالب.';
+    else msg += ' الـ' + fmt(total) + ' ينفع، وهيفضل معاك ' + fmt(round2(l.left - total)) + '.';
+    if (d.daysLeft && l.left > total) msg += ' يعني ' + fmt(round2((l.left - total) / d.daysLeft)) + ' في اليوم لباقي الشهر.';
+    else if (l.left <= total) msg += ' يعني مفيش فاضي لباقي الشهر.';
+    return out(state, msg, { pending: null });
+  }
+  function saveAdvice(state, held, p) {
+    state.pending = null;
+    var d = state.data || {}, sp = surplusOf(d);
+    if (sp <= 0) return out(state, 'متوسط مصروفك أكتر من دخلك، مفيش فايز أحوش منه. نبدأ نقلل مصروف الأول؟', { pending: null });
+    var need = Math.max(1, Math.ceil(held.target / sp));
+    return out(state, 'عشان توصل لـ' + fmt(held.target) + '، محتاج تحوش ' + fmt(sp) + ' في الشهر — يعني ' + need + ' شهر.', { pending: null });
+  }
+  function jameyaAdvice(state, held, p) {
+    state.pending = null;
+    var d = state.data || {}, av = avgOf(d), sp = round2(av.avgIncome - av.avgExpense);
+    var share = held.share || 0, n = held.months || 0;
+    if (!av.months || av.avgIncome <= 0) return out(state, 'لسه محتاج بيانات أكتر — سجّل دخلك ومصروفك شهر على الأقل وأنا أحسبها صح.', { pending: null });
+    var pct = Math.round((share / sp) * 100);
+    var msg = 'الـ' + fmt(share) + ' دول ' + pct + '٪ من فاضلك الشهري ' + fmt(sp) + '.';
+    if (share > sp) msg += ' ده أكبر من فاضلك — مش مرتاح لكده.';
+    else if (share > sp * 0.7) msg += ' ينفع بس هيضغط الشهر، وهيفضل معاك ' + fmt(round2(sp - share)) + '.';
+    else msg += ' ينفع، وهيفضل معاك ' + fmt(round2(sp - share)) + ' في الشهر.';
+    if (n) msg += ' وهتقبض ' + fmt(round2(share * n)) + ' بعد ' + n + ' شهر.';
+    return out(state, msg, { pending: null });
+  }
+
+  /* ============ ١٣) الأسئلة والمقارنة ============ */
+  function queryTotal(state) {
+    var d = state.data || {}, cur = monthNow(d), ms = monthsOf(d);
+    var prev = ms.filter(function (m) { return m.ym < d.ym; })[0];
+    var msg = 'صرفت الشهر ده ' + fmt(cur.spent) + ' جنيه.';
+    if (prev && prev.spent > 0) {
+      var diff = round2(prev.spent - cur.spent);
+      msg += ' الشهر اللي فات ' + fmt(prev.spent) + ' — ' + (diff >= 0 ? 'وفرت ' + fmt(diff) : 'صرفت زيادة ' + fmt(-diff)) + '.';
+    }
+    return out(state, msg, {});
+  }
+  function queryCategory(state, cls) {
+    var d = state.data || {}, cat = cls.slots.cat.id, name = (CAT_BY_ID[cat] || {}).name || cat;
+    var total = catTotal(d, cat), spent = monthNow(d).spent;
+    if (!total) return out(state, 'مسجلتش حاجة في ' + name + ' الشهر ده.', {});
+    var pct = spent > 0 ? Math.round((total / spent) * 100) : 0;
+    return out(state, name + ' خد ' + fmt(total) + ' جنيه الشهر ده — ' + pct + '٪ من مصروفك.', {});
+  }
+  function queryLeft(state) {
+    var d = state.data || {}, l = leftOf(d);
+    var msg = 'فاضلك ' + fmt(l.left) + ' جنيه الشهر ده';
+    if (d.daysLeft) msg += ' — يعني ' + fmt(round2(Math.max(0, l.left) / d.daysLeft)) + ' في اليوم لباقي ' + daysWord(d.daysLeft) + '.';
+    else msg += '.';
+    if (l.usedAvg) msg += '\n(حسبتها بمتوسط دخلك — مسجلتش دخل الشهر ده.)';
+    return out(state, msg, {});
+  }
+  function queryDebt(state) {
+    var d = state.data || {}, owe = Number(d.debts && d.debts.owe || 0), owed = Number(d.debts && d.debts.owed || 0);
+    var msg = owe ? 'عليك ' + fmt(owe) + ' جنيه.' : 'مفيش عليك حاجة مسجلة.';
+    if (owed) msg += ' وليك ' + fmt(owed) + ' جنيه.';
+    return out(state, msg, {});
+  }
+  function compareMonths(state) {
+    var d = state.data || {}, ms = monthsOf(d);
+    if (ms.length < 2) return out(state, 'محتاج شهرين بيانات على الأقل عشان أقارن.', {});
+    var a = ms[0], b = ms[1];
+    var diff = round2(b.spent - a.spent);
+    var pct = b.spent > 0 ? Math.round((diff / b.spent) * 100) : 0;
+    return out(state, a.label + ' ' + fmt(a.spent) + ' جنيه، و' + b.label + ' ' + fmt(b.spent) + ' — ' + (diff >= 0 ? 'وفرت ' + fmt(diff) + '، يعني ' + Math.abs(pct) + '٪ أقل' : 'صرفت زيادة ' + fmt(-diff) + '، يعني ' + Math.abs(pct) + '٪ أكتر') + '.', {});
+  }
+
+  /* ============ ١٤) التوجيه ============ */
+  function handle(state, cls, text) {
+    var s = cls.slots;
+    switch (cls.intent) {
+      case 'smalltalk':
+        state.smallN = (state.smallN || 0) + 1;
+        return out(state, cls.reply, {});
+      case 'out_of_scope':
+        state.smallN = (state.smallN || 0) + 1;
+        return out(state, state.smallN > 1 ? OUT_OF_SCOPE_REPLY_2 : OUT_OF_SCOPE_REPLY, {});
+      case 'record_out': return startRecord(state, cls, 'out');
+      case 'record_in': return startRecord(state, cls, 'in');
+      case 'record_lend': return startDebt(state, cls, 'lend');
+      case 'record_borrow': return startDebt(state, cls, 'borrow');
+      case 'query_total': return queryTotal(state);
+      case 'query_category': return queryCategory(state, cls);
+      case 'query_left': return queryLeft(state);
+      case 'query_debt': return queryDebt(state);
+      case 'compare': return compareMonths(state);
+      case 'scenario_buy':
+        if (s.amount) {
+          var held = { price: s.amount };
+          var d = state.data || {}, av = avgOf(d);
+          if (!av.months || av.avgIncome <= 0) return out(state, 'لسه محتاج بيانات أكتر — سجّل دخلك ومصروفك شهر على الأقل وأنا أحسبها صح.', {});
+          if (round2(av.avgIncome - av.avgExpense) <= 0) return out(state, 'متوسط مصروفك أكتر من دخلك، مفيش فايض أحوش منه. نبدأ نقلل مصروف الأول؟', {});
+          return ask(state, 'cash_or_installments', 'تمام. تدفع كاش ولا أقساط؟', held);
+        }
+        return ask(state, 'price', 'تمام. بكام الحاجة اللي في دماغك؟', {});
+      case 'scenario_jameya':
+        if (s.amount) { return ask(state, 'jameya_months', 'على كام شهر، وهتقبض امتى؟', { share: s.amount }); }
+        return ask(state, 'jameya_share', 'الجمعية بكام في الشهر؟', {});
+      case 'scenario_bulk':
+        if (s.amount) return bulkAdvice(state, { total: s.amount }, null);
+        return ask(state, 'bulk_total', 'تقريبًا بكام؟', {});
+      case 'scenario_save':
+        if (s.amount) return saveAdvice(state, { target: s.amount }, null);
+        return ask(state, 'goal', 'عايز توصل لكام؟', {});
+      case 'scenario_cash_vs_inst': {
+        var nums = (normalise(text).match(/\d+/g) || []).map(Number);
+        var mo = normalise(text).match(/(\d+)\s*شهر/);
+        var n = mo ? Number(mo[1]) : 12;
+        var price = s.amount || 0;
+        if (!price) { nums.forEach(function (x) { if (x !== n && x > price) price = x; }); }
+        if (!price) return ask(state, 'price', 'بكام الحاجة؟', {});
+        var pay = round2(price / n);
+        return out(state, 'أقساط ' + n + ' شهر: ' + fmt(pay) + ' في الشهر، وإجمالي ' + fmt(round2(pay * n)) + '. كاش أوفرلك ' + fmt(0) + ' لو مفيش فايدة — يعني نفس الإجمالي.', {});
+      }
+      case 'edit': {
+        var t2 = normalise(text);
+        if (/امسح/.test(t2) && /(اخر|اخيره)/.test(t2)) return out(state, 'مسحت آخر واحدة.', { actions: [{ type: 'delete_last' }] });
+        if (/عدل/.test(t2)) {
+          if (s.amount) return out(state, 'عدلت المبلغ لـ' + fmt(s.amount) + ' جنيه.', { actions: [{ type: 'edit_last_amount', amount: s.amount }] });
+          return ask(state, 'amount', 'أعدله لكام؟', {});
+        }
+        return out(state, 'تمام.', {});
+      }
+      default:
+        state.smallN = (state.smallN || 0) + 1;
+        return out(state, state.smallN > 1 ? OUT_OF_SCOPE_REPLY_2 : OUT_OF_SCOPE_REPLY, {});
+    }
+  }
+
+  return {
+    normalise: normalise, parseAmount: parseAmount, classifyIntent: classifyIntent, answer: answer,
+    newState: newState, catFromText: catFromText, CATS: CATS, CAT_BY_ID: CAT_BY_ID, fmt: fmt,
+    avgOf: avgOf, surplusOf: surplusOf, monthNow: monthNow, leftOf: leftOf, catTotal: catTotal,
+    _tokens: tokens, _fold: fold, _handle: handle
+  };
+});
