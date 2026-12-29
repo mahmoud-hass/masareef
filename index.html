@@ -572,14 +572,14 @@ const I = {
 /* التصنيفات = بيانات محفوظة في S.settings.cats، مش كود.
    kind: spend = مصروف بيتحسب في الإجماليات · income = دخل
          money = علاقة فلوس (سلف، دين، تحويل) — مبتتحسبش مصروف خالص */
-const CAT_KINDS = ['spend', 'income', 'money'];
+const CAT_KINDS = ['spend', 'income', 'money', 'debt'];   // debt = قسط/دين: بيتحسب لوحده، مش من المصروف
 const DEFAULT_CATS = [
   { id: 'food', name: 'أكل', kind: 'spend', icon: 'fork', parent: null },
   { id: 'transport', name: 'مواصلات', kind: 'spend', icon: 'car', parent: null },
   { id: 'home', name: 'بيت', kind: 'spend', icon: 'house', parent: null },
   { id: 'bills', name: 'فواتير', kind: 'spend', icon: 'receipt', parent: null },
   { id: 'personal', name: 'شخصي', kind: 'spend', icon: 'person', parent: null },
-  { id: 'debt', name: 'ديون', kind: 'spend', icon: 'card', parent: null }
+  { id: 'debt', name: 'ديون', kind: 'debt', icon: 'card', parent: null }
 ];
 let CATS = DEFAULT_CATS.slice();
 function normCat(c) {
@@ -622,10 +622,13 @@ function catSel(catId) {
 function txKind(t) { return t.tk || (t.t === 'in' ? 'income' : catKindOf(t.c)); }
 function isSpend(t) { return t.t === 'out' && txKind(t) === 'spend'; }
 function isMoney(t) { return txKind(t) === 'money'; }
+function isDebtPay(t) { return t.t === 'out' && txKind(t) === 'debt'; }
+/* إجمالي الأقساط/الديون في شهر — بيتعرض لوحده، ومش داخل في إجمالي المصروف */
+function debtSum(ym) { return sum(txOfMonth(ym).filter(isDebtPay)); }
 
 /* ============ state ============ */
 const KEY = 'masareef.v1';          // نفس المفتاح القديم: بياناته اللي على تليفونه بتتقري زي ما هي
-const SCHEMA = 2;
+const SCHEMA = 3;
 const BUILD = 'مصاريفي · نسخة 2 · 29 ديسمبر 2026';
 const blank = () => ({ v: SCHEMA, settings: { budget: 0 }, tx: [], debts: [], chat: [], ctx: null, meta: { cloudAt: 0, cloudErr: '' } });
 const STORE = makeStore(OPTS.storage);
@@ -726,7 +729,9 @@ function migrate(d) {
       d: ds,
       ts: Number(t.ts) || parseYmd(ds).getTime() || Date.now(),
       p: typeof t.p === 'string' ? t.p : '',
-      tk: CAT_KINDS.indexOf(t.tk) >= 0 ? t.tk : (t.t === 'in' ? 'income' : kindIn(t.c))
+      tk: (t.t === 'out' && kindIn(t.c) === 'debt')
+        ? 'debt'
+        : (CAT_KINDS.indexOf(t.tk) >= 0 ? t.tk : (t.t === 'in' ? 'income' : kindIn(t.c)))
     };
   }).filter(Boolean);
   out.debts = (Array.isArray(d && d.debts) ? d.debts : []).filter(x => x && x.name).map(x => ({
@@ -927,12 +932,14 @@ function viewHome() {
   const now = new Date();
   const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
   const perDay = budget > 0 && rest > 0 ? rest / daysLeft : 0;
+  const debtHome = debtSum(ym);
   const hero = budget > 0
     ? `<div class="hero-top">
          <div class="hero-label">صرفت في ${MONTHS[now.getMonth()]}</div>
          <button class="pill" data-act="settings">الميزانية ${fmt(budget)}</button>
        </div>
        <div class="hero-amount"><span class="v num">${fmt(spent)}</span><span class="u">جنيه</span></div>
+       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">+ ديون <b class="num" style="color:var(--ink)">${fmt(debtHome)}</b> جنيه — محسوبة لوحدها</div>` : ''}
        <div class="bar"><i class="${spent > budget ? 'over' : ''}" style="width:${Math.min(100, pct)}%"></i></div>
        <div class="hero-foot">
          <div class="rest ${rest < 0 ? 'neg' : ''}">${rest < 0 ? 'عديت بـ ' + fmt(-rest) : 'متبقي ' + fmt(rest)} جنيه</div>
@@ -944,6 +951,7 @@ function viewHome() {
          <button class="pill" data-act="settings" style="background:var(--green-soft);color:var(--green);font-weight:700">حدد الميزانية</button>
        </div>
        <div class="hero-amount"><span class="v num">${fmt(spent)}</span><span class="u">جنيه</span></div>
+       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">+ ديون <b class="num" style="color:var(--ink)">${fmt(debtHome)}</b> جنيه — محسوبة لوحدها</div>` : ''}
        <div class="bar"><i style="width:0%"></i></div>
        <div class="hero-foot"><div class="pct">حدد ميزانية الشهر عشان أعرف أقولك فاضل كام</div></div>`;
   return `
@@ -1104,6 +1112,7 @@ const ENGINE = {
     ym = ym || ymd(new Date()).slice(0, 7);
     const all = txOfMonth(ym);
     const outs = all.filter(isSpend), ins = all.filter(t => t.t === 'in');
+    const debts = all.filter(isDebtPay);
     const spent = sum(outs), income = sum(ins);
     const parts = ym.split('-').map(Number);
     const dim = new Date(parts[0], parts[1], 0).getDate();
@@ -1113,7 +1122,8 @@ const ENGINE = {
     const budget = Number(S.settings.budget) || 0;
     return {
       ym: ym, label: monthLabel(ym), isCurrent: isCurrent,
-      spent: r2(spent), income: r2(income), net: r2(income - spent),
+      spent: r2(spent), debt: r2(sum(debts)), debtCount: debts.length,
+      income: r2(income), net: r2(income - spent),
       count: all.length, outCount: outs.length, inCount: ins.length,
       avgPerDay: r2(spent / (daysElapsed || 1)),
       avgPerTx: outs.length ? r2(spent / outs.length) : 0,
@@ -1264,6 +1274,7 @@ function viewLog() {
   const ym = R.month;
   const list = txOfMonth(ym);
   const spent = spentOf(ym), inc = incomeOf(ym);
+  const debtMo = debtSum(ym);
   const { total, list: cats } = catBreakdown(ym);
   const prev = addMonths(ym, -1), prevSpent = spentOf(prev);
   let delta = '';
@@ -1288,6 +1299,7 @@ function viewLog() {
   <div class="month-total">
     <div class="lbl">إجمالي المصروف</div>
     <div class="amt"><span class="v num">${fmt(spent)}</span><span class="u">جنيه</span></div>
+    ${debtMo > 0 ? `<div class="small" style="margin-top:6px">+ ديون <b class="num" style="color:var(--ink)">${fmt(debtMo)}</b> جنيه — محسوبة لوحدها</div>` : ''}
     ${inc > 0 ? `<div class="small" style="margin-top:6px">دخل الشهر <b style="color:var(--green)">${fmt(inc)} جنيه</b> · الصافي <b>${fmt(inc - spent)} جنيه</b></div>` : ''}
   </div>
   ${cats.length ? `<div class="card" style="margin-top:16px">
@@ -1845,7 +1857,7 @@ function catMgrRow(c, isChild) {
   const used = S.tx.filter(t => t.c === c.id).length;
   const kids = childrenOf(c.id).length;
   return `<div class="rep-row" style="${isChild ? 'padding-inline-start:20px' : ''}">
-    <div class="r-name">${esc(c.name)}${c.kind === 'money' ? ' <span class="tag" style="font-size:11px">علاقة فلوس</span>' : ''}${c.kind === 'income' ? ' <span class="tag" style="font-size:11px">دخل</span>' : ''}
+    <div class="r-name">${esc(c.name)}${c.kind === 'money' ? ' <span class="tag" style="font-size:11px">علاقة فلوس</span>' : ''}${c.kind === 'income' ? ' <span class="tag" style="font-size:11px">دخل</span>' : ''}${c.kind === 'debt' ? ' <span class="tag" style="font-size:11px">ديون</span>' : ''}
       <div class="small" style="margin-top:2px">${used ? used + ' عملية' : 'مفيش عمليات'}${kids ? ' · ' + kids + ' فرعي' : ''}</div></div>
     <div style="display:flex;gap:6px;flex:0 0 auto">
       ${!isChild ? `<button class="mini" style="height:34px;padding:0 10px;font-size:12.5px;white-space:nowrap" data-act="catAddSub" data-id="${esc(c.id)}">+ فرعي</button>` : ''}
@@ -1863,6 +1875,7 @@ function openCatForm(id, parent) {
       ${c ? '' : `<div class="f-row"><label>النوع</label><select id="catKind">
         <option value="spend">مصروف — بيتحسب في إجمالي مصاريفك</option>
         <option value="money">علاقة فلوس (سلف/دين/تحويل) — مش مصروف</option>
+        <option value="debt">قسط/دين — بيتحسب لوحده ومش من المصروف</option>
         <option value="income">دخل</option>
       </select></div>`}
       ${parent ? `<div class="hint">هيتضاف تحت «${esc(catOf(parent).name)}».</div>` : ''}
