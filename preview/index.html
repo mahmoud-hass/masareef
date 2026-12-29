@@ -88,6 +88,7 @@
   function say(text) {
     add('u', text);
     var r = E.answer(state, text, Date.now());
+    applyActions(r.actions);
     add('b', r.reply);
     if (r.actions && r.actions.length) {
       var a = document.createElement('div');
@@ -104,6 +105,18 @@
       log.appendChild(p);
     }
     log.scrollTop = log.scrollHeight;
+  }
+  /* تطبيق اللي اتسجل على بيانات العيّنة عشان الأرقام تبقى متسقة */
+  function applyActions(actions) {
+    (actions || []).forEach(function (a) {
+      var d = state.data, cur = d.months[0];
+      if (a.type === 'add_tx') {
+        var amt = Number(a.amount) || 0;
+        if (a.kind === 'in') { cur.income += amt; }
+        else { cur.spent += amt; cur.cats[a.cat] = (cur.cats[a.cat] || 0) + amt; }
+      }
+      if (a.type === 'add_debt') { d.debts[a.kind === 'lend' ? 'owed' : 'owe'] = (d.debts[a.kind === 'lend' ? 'owed' : 'owe'] || 0) + (Number(a.amount) || 0); }
+    });
   }
   document.getElementById('send').onclick = function () {
     var i = document.getElementById('in');
