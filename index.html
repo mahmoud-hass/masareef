@@ -480,7 +480,8 @@ h1,h2,h3,p{margin:0}
 #app.no-dock{padding-bottom:calc(var(--nav-h) + 20px + var(--fab-reserve))}
 #fabSlot{position:fixed;left:18px;bottom:calc(var(--nav-h) + 10px + 62px + var(--fab-gap));width:var(--fab-size);height:var(--fab-size);border-radius:50%;z-index:16;pointer-events:none;opacity:0}
 #fabSlot.debug{opacity:1;background:rgba(14,110,92,.16);border:2px dashed var(--green)}
-.toast{bottom:calc(var(--nav-h) + 100px + var(--fab-reserve))}
+.toast{bottom:calc(var(--nav-h) + 92px)}
+.toast.sheet-open{bottom:calc(env(safe-area-inset-bottom) + 18px)}
 .subcats{display:flex;flex-wrap:wrap;gap:7px;padding:0 14px 8px}
 .subcats button{background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:12.8px;font-weight:700;color:var(--ink-2)}
 .subcats button.on{background:var(--green);color:#fff;border-color:var(--green)}
@@ -1062,12 +1063,14 @@ function openSheet(html) {
   sheetEl.className = 'sheet';
   sheetEl.innerHTML = html;
   sheetRoot.append(backEl, sheetEl);
+  toastEl.classList.add('sheet-open');
   if (ROOT === document) document.body.style.overflow = 'hidden';
   requestAnimationFrame(() => { backEl.classList.add('on'); sheetEl.classList.add('on'); });
 }
 function closeSheet(instant) {
   const b = backEl, s = sheetEl;
   backEl = sheetEl = null;
+  toastEl.classList.remove('sheet-open');
   if (ROOT === document) document.body.style.overflow = '';
   if (!b || !s) return;
   if (instant) { b.remove(); s.remove(); return; }
