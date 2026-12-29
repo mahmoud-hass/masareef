@@ -1,7 +1,7 @@
 /* مصاريفي — أوفلاين + تحديث مضمون
    القشرة (HTML) بتيجي من الشبكة الأول عشان أي نسخة جديدة توصل، وبترجع للكاش لو مفيش نت.
    الأصول (أيقونات/مانيفست) من الكاش وبترجع تتحدث في الخلفية. */
-const CACHE = 'masareef-v3';
+const CACHE = 'masareef-v4';
 const SHELL = ['./', './index.html', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
