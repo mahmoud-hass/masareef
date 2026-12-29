@@ -308,11 +308,9 @@
 
   /* ============ ٥) الأرقام من بياناته ============ */
   function fmt(n) {
-    var v = Math.round((Number(n) || 0) * 100) / 100;
-    var s = String(Math.abs(v));
-    var parts = s.split('.');
-    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '٬');
-    return (v < 0 ? '-' : '') + parts.join('.');
+    var v = Math.round(Number(n) || 0);          /* جنيه صحيح، مفيش كسور في أي رد */
+    var s = String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '٬');
+    return (v < 0 ? '-' : '') + s;
   }
   function monthsOf(data) {
     var ms = (data && data.months) || [];
@@ -469,6 +467,12 @@
       }
       return null;
     }
+    if (p.kind === 'save_months') {
+      var mo1 = normalise(text).match(/(\d+)/);
+      var nm1 = mo1 ? Number(mo1[1]) : 0;
+      if (nm1 > 0 && nm1 <= 240) { held.wantMonths = nm1; p.held = held; return saveMonthsAdvice(state, held, p); }
+      return null;
+    }
     if (p.kind === 'repeat') {
       var ty = tokens(text).join(' ');
       if (/^(ايوه|اه|ايوة|ايوا|ماشي|تمام|اكيد|طبعا|يلا)/.test(ty)) {
@@ -531,11 +535,30 @@
   }
 
   /* ============ ١١) التسجيل والسلف ============ */
+  /* الاسم اللي بعد الفعل ومش بند معروف = اقتراح بند جديد */
+  var SKIP = ['علي', 'علي', 'في', 'من', 'الي', 'ل', 'ب', 'النهارده', 'امبارح', 'امس', 'الشهر', 'ده', 'دي', 'دا', 'جنيه', 'كمان', 'بس'];
+  function nounOf(text) {
+    var t = tokens(text), out = null;
+    for (var i = 0; i < t.length; i++) {
+      var w = t[i];
+      if (/^\d/.test(w) || NUM[fold(w)] != null || NUM[normNumWord(w)] != null) continue;
+      if (SKIP.indexOf(w) >= 0) continue;
+      if (VERB_OUT.indexOf(w) >= 0 || VERB_IN.indexOf(w) >= 0) continue;
+      if (/^(صرفت|دفعت|اشتريت|كلت|شربت|رحت|خدت|اخدت|حجزت|سددت|طلعت)$/.test(w)) continue;
+      if (catFromText(w, null)) continue;
+      out = w; break;
+    }
+    return out;
+  }
   function startRecord(state, cls, kind) {
     var s = cls.slots;
     var held = { type: kind, amount: s.amount, cat: s.cat ? s.cat.id : null, date: s.date, party: s.party, text: s.text, recurring: s.recurring };
     if (s.amountReason === 'multiple') return ask(state, 'which_amount', 'في أكتر من مبلغ في الجملة. أسجل كام؟', held);
     if (s.amountReason === 'vague') return ask(state, 'amount', 'شوية دي كام؟ اكتب المبلغ وأنا أسجله.', held);
+    if (kind === 'out' && !held.cat && s.amount) {
+      var nw = nounOf(s.text);
+      if (nw && nw.length > 2) { held.pendingWord = nw; return ask(state, 'newcat', 'مفيش بند اسمه «' + nw + '». أعمله وأسجله فيه؟', held); }
+    }
     return continueRecord(state, held, state.pending);
   }
   function continueRecord(state, held, p) {
@@ -546,7 +569,7 @@
     var name = (CAT_BY_ID[held.cat] && CAT_BY_ID[held.cat].name) || held.cat;
     var acts = [{ type: 'add_tx', kind: held.type || 'out', amount: held.amount, cat: held.cat, catName: name, date: held.date, party: held.party, note: held.text }];
     var reply = held.type === 'in' ? 'تمام، سجلت دخل ' + fmt(held.amount) + ' جنيه.' : 'تمام، سجلت ' + fmt(held.amount) + ' جنيه ' + name + '.';
-    reply += budgetLine(state.data || {}, held);
+    if (held.type !== 'in') reply += budgetLine(state.data || {}, held);
     if (held.party) reply += '\n(' + held.party + ')';
     if (held.recurring === 'monthly') return ask(state, 'repeat', reply + repeatLine(held), held, { actions: acts });
     return out(state, reply, { actions: acts, pending: null });
@@ -568,13 +591,23 @@
 
   /* ============ ١٢) المستشار ============ */
   function cashAdvice(state, held, p) {
-    state.pending = null;
     var d = state.data || {}, av = avgOf(d), sp = round2(av.avgIncome - av.avgExpense);
     var price = held.price || 0;
+    if (sp <= 0) { state.pending = null; return out(state, 'مفيش فايض شهري أحوش منه دلوقتي.', { pending: null }); }
+    var need = Math.max(1, Math.ceil(price / sp));
+    return ask(state, 'save_months', 'فاضلك ' + fmt(sp) + ' في الشهر — يعني الـ' + fmt(price) + ' تاخد ' + need + ' شهر. تحب نحسبها على كام شهر؟', held);
+  }
+  function saveMonthsAdvice(state, held, p) {
+    state.pending = null;
+    var d = state.data || {}, av = avgOf(d), sp = round2(av.avgIncome - av.avgExpense);
+    var price = held.price || 0, want = held.wantMonths || 0;
     if (sp <= 0) return out(state, 'مفيش فايض شهري أحوش منه دلوقتي.', { pending: null });
     var need = Math.max(1, Math.ceil(price / sp));
-    var fast = Math.ceil(price / Math.max(1, Math.min(need, 6)));
-    return out(state, 'فاضلك ' + fmt(sp) + ' في الشهر. لو حوشت ' + fmt(sp) + ' كل شهر، الـ' + fmt(price) + ' تاخد ' + need + ' شهر. لو عايزها أسرع، لازم تحوش ' + fmt(fast) + ' في الشهر.', { pending: null });
+    var per = round2(price / want);
+    if (per > sp) {
+      return out(state, 'لو عايزها في ' + want + ' شهر، محتاج تحوش ' + fmt(per) + ' في الشهر — وده أكتر من فاضلك (' + fmt(sp) + '). أسرع حاجة تقدر عليها فعلاً ' + need + ' شهر.', { pending: null });
+    }
+    return out(state, 'لو حوشت ' + fmt(per) + ' في الشهر توصلها في ' + want + ' شهر، وهيفضل معاك ' + fmt(round2(sp - per)) + ' كل شهر.', { pending: null });
   }
   function instAdvice(state, held, p) {
     state.pending = null;
