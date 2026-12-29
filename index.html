@@ -10,7 +10,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="مصاريفي">
 <meta name="format-detection" content="telephone=no">
-<meta name="description" content="تطبيق مصاريفي: تسجيل المصروف والدخل، الميزانية، الديون، والتحليل. البيانات على جهازك بس.">
+<meta name="description" content="تطبيق مصاريفي: تسجيل المصروف والدخل، الميزانية، الديون، والتحليل. بياناتك على جهازك، ومعاك نسخة احتياطية.">
+<meta name="app-build" content="masareef-2.0-20261229">
 
 
 
@@ -471,12 +472,24 @@ h1,h2,h3,p{margin:0}
 .chat-input{display:flex;gap:8px;align-items:center;background:#fff;border-radius:24px;padding:5px 5px 5px 14px;box-shadow:var(--shadow-sm)}
 .chat-input input{flex:1;border:0;background:transparent;height:44px;font-size:16px;min-width:0}
 .chat-input button{width:44px;height:44px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;flex:0 0 auto}
+/* ---------- مساحة محجوزة لزرار المساعد العايم (المرحلة ٣ — لسه مش مبني) ----------
+   مكانه: دايرة 56×56، ناحية الشمال، فوق زرار "سجل مصروف" بـ12px.
+   محجوز هنا ومفيش أي حاجة تانية بتقعد فيه. */
+:host, :root{ --fab-size:56px; --fab-gap:12px; --fab-reserve:calc(var(--fab-size) + var(--fab-gap)) }
+#app{padding-bottom:calc(var(--nav-h) + 20px + var(--fab-reserve) + 62px)}
+#app.no-dock{padding-bottom:calc(var(--nav-h) + 20px + var(--fab-reserve))}
+#fabSlot{position:fixed;left:18px;bottom:calc(var(--nav-h) + 10px + 62px + var(--fab-gap));width:var(--fab-size);height:var(--fab-size);border-radius:50%;z-index:16;pointer-events:none;opacity:0}
+#fabSlot.debug{opacity:1;background:rgba(14,110,92,.16);border:2px dashed var(--green)}
+.toast{bottom:calc(var(--nav-h) + 100px + var(--fab-reserve))}
+.subcats{display:flex;flex-wrap:wrap;gap:7px;padding:0 14px 8px}
+.subcats button{background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:12.8px;font-weight:700;color:var(--ink-2)}
+.subcats button.on{background:var(--green);color:#fff;border-color:var(--green)}
 `;
 'use strict';
 /* ============ helpers ============ */
 const $ = (s, r) => (r || ROOT).querySelector(s);
 ROOT.innerHTML = '<style>' + CSS + (OPTS.isViewer ? '\n:host{position:relative;display:block;height:100%;min-height:0;max-height:100%;overflow:hidden;border-radius:22px}#app{height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(var(--nav-h) + 104px)}.nav{position:absolute}.sheet{position:absolute;max-height:100%}.backdrop{position:absolute}.toast{position:absolute;bottom:calc(var(--nav-h) + 86px)}.cta.dock{position:absolute;bottom:calc(var(--nav-h) + 10px)}.chat{height:calc(100% - var(--nav-h))}.wrap{padding-top:20px}.chat{padding-top:26px}' : '') + '</style>'
-  + '<div class="wrap" id="app"></div><nav class="nav" id="nav"></nav><div id="sheets"></div><div class="toast" id="toast"></div>';
+  + '<div class="wrap" id="app"></div><nav class="nav" id="nav"></nav><div id="fabSlot" aria-hidden="true"></div><div id="sheets"></div><div class="toast" id="toast"></div>';
 const app = $('#app'), nav = $('#nav'), sheetRoot = $('#sheets'), toastEl = $('#toast');
 const pad = n => String(n).padStart(2, '0');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -555,19 +568,65 @@ const I = {
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6c0 4-3.8 7.2-8.5 7.2-1 0-2-.15-2.9-.42L4 20.5l1.2-3.6C3.8 15.5 3 13.6 3 11.6 3 7.6 6.8 4.4 11.5 4.4s9 3.2 9 7.2Z"/><path d="M8.4 11.6h.01M11.9 11.6h.01M15.4 11.6h.01"/></svg>',
   up2: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V7M6.5 12.5 12 7l5.5 5.5M4.5 4h15"/></svg>'
 };
-const CATS = [
-  { k: 'food', name: 'أكل', icon: I.fork },
-  { k: 'transport', name: 'مواصلات', icon: I.car },
-  { k: 'home', name: 'بيت', icon: I.house },
-  { k: 'bills', name: 'فواتير', icon: I.receipt },
-  { k: 'personal', name: 'شخصي', icon: I.person },
-  { k: 'debt', name: 'ديون', icon: I.card }
+/* التصنيفات = بيانات محفوظة في S.settings.cats، مش كود.
+   kind: spend = مصروف بيتحسب في الإجماليات · income = دخل
+         money = علاقة فلوس (سلف، دين، تحويل) — مبتتحسبش مصروف خالص */
+const CAT_KINDS = ['spend', 'income', 'money'];
+const DEFAULT_CATS = [
+  { id: 'food', name: 'أكل', kind: 'spend', icon: 'fork', parent: null },
+  { id: 'transport', name: 'مواصلات', kind: 'spend', icon: 'car', parent: null },
+  { id: 'home', name: 'بيت', kind: 'spend', icon: 'house', parent: null },
+  { id: 'bills', name: 'فواتير', kind: 'spend', icon: 'receipt', parent: null },
+  { id: 'personal', name: 'شخصي', kind: 'spend', icon: 'person', parent: null },
+  { id: 'debt', name: 'ديون', kind: 'spend', icon: 'card', parent: null }
 ];
-const catOf = k => CATS.find(c => c.k === k) || CATS[4];
+let CATS = DEFAULT_CATS.slice();
+function normCat(c) {
+  if (!c || typeof c !== 'object') return null;
+  const id = String(c.id || c.k || '').trim();
+  const name = String(c.name || '').trim();
+  if (!id || !name) return null;
+  return {
+    id: id, name: name,
+    kind: CAT_KINDS.indexOf(c.kind) >= 0 ? c.kind : 'spend',
+    icon: typeof c.icon === 'string' ? c.icon : 'person',
+    parent: c.parent ? String(c.parent) : null
+  };
+}
+function applyCats() {
+  const list = Array.isArray(S.settings.cats) ? S.settings.cats.map(normCat).filter(Boolean) : [];
+  CATS = list.length ? list : DEFAULT_CATS.slice();
+  return CATS;
+}
+const catIcon = c => {
+  const v = c && c.icon;
+  if (typeof v === 'string' && I[v]) return I[v];
+  if (typeof v === 'string' && v.indexOf('<svg') === 0) return v;
+  return I.person;
+};
+const catOf = id => CATS.filter(c => c.id === id)[0] || CATS.filter(c => c.k === id)[0] || { id: id, name: 'تاني', kind: 'spend', icon: 'person', parent: null };
+function catKindOf(id) {
+  if (id === 'income') return 'income';
+  const c = catOf(id);
+  return CAT_KINDS.indexOf(c.kind) >= 0 ? c.kind : 'spend';
+}
+const childrenOf = id => CATS.filter(c => c.parent === id);
+const rootsOf = () => CATS.filter(c => !c.parent || !CATS.some(x => x.id === c.parent));
+function catSel(catId) {
+  const c = catOf(catId);
+  if (c.parent && CATS.some(x => x.id === c.parent)) return { cat: c.parent, sub: c.id };
+  return { cat: catId, sub: '' };
+}
+/* كل عملية بتشيل نوع تصنيفها وقت التسجيل (tk) عشان لو التصنيفات اتغيرت الأرقام القديمة متتحركش */
+function txKind(t) { return t.tk || (t.t === 'in' ? 'income' : catKindOf(t.c)); }
+function isSpend(t) { return t.t === 'out' && txKind(t) === 'spend'; }
+function isMoney(t) { return txKind(t) === 'money'; }
 
 /* ============ state ============ */
-const KEY = 'masareef.v1';
-const blank = () => ({ v: 1, settings: { budget: 0 }, tx: [], debts: [], chat: [] });
+const KEY = 'masareef.v1';          // نفس المفتاح القديم: بياناته اللي على تليفونه بتتقري زي ما هي
+const SCHEMA = 2;
+const BUILD = 'مصاريفي · نسخة 2 · 29 ديسمبر 2026';
+const blank = () => ({ v: SCHEMA, settings: { budget: 0 }, tx: [], debts: [], chat: [], ctx: null, meta: { cloudAt: 0, cloudErr: '' } });
 const STORE = makeStore(OPTS.storage);
 function makeStore(ad) {
   if (!ad.chunked) return {
@@ -592,37 +651,225 @@ function makeStore(ad) {
     capacity: CHUNK * MAX
   };
 }
+
+/* ============ تخزين دائم: IndexedDB مرآة + لقطة كل يوم ============ */
+const IDB_NAME = 'masareef', IDB_STORE = 'kv', SNAP_KEEP = 16;
+let idbP = null;
+function idb() {
+  if (idbP) return idbP;
+  idbP = new Promise(res => {
+    try {
+      if (!window.indexedDB) return res(null);
+      const rq = indexedDB.open(IDB_NAME, 1);
+      rq.onupgradeneeded = () => { const db = rq.result; if (db && !db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE); };
+      rq.onsuccess = () => res(rq.result || null);
+      rq.onerror = () => res(null);
+      rq.onblocked = () => res(null);
+    } catch (e) { res(null); }
+  });
+  return idbP;
+}
+function idbDo(mode, fn) {
+  return idb().then(db => new Promise(res => {
+    if (!db) return res(null);
+    let req;
+    try {
+      const tx = db.transaction(IDB_STORE, mode);
+      req = fn(tx.objectStore(IDB_STORE));
+      tx.oncomplete = () => res(req && 'result' in req ? req.result : null);
+      tx.onerror = () => res(null);
+      tx.onabort = () => res(null);
+    } catch (e) { res(null); }
+  })).catch(() => null);
+}
+const idbGet = k => idbDo('readonly', st => st.get(k));
+const idbPut = (k, v) => idbDo('readwrite', st => st.put(v, k));
+const idbDel = k => idbDo('readwrite', st => st.delete(k));
+const idbKeys = () => idbDo('readonly', st => st.getAllKeys());
+
+function mirror(raw) {
+  const day = ymd(new Date());
+  idbPut('current', raw);
+  idbPut('snap:' + day, raw);
+  idbKeys().then(keys => {
+    const snaps = (keys || []).filter(k => String(k).indexOf('snap:') === 0).sort().reverse();
+    snaps.slice(SNAP_KEEP).forEach(k => idbDel(k));
+  });
+}
+
+/* ============ تحويل أي نسخة قديمة للشكل الحالي ============ */
+function migrate(d) {
+  const from = Number(d && d.v) || 1;
+  const out = blank();
+  let dropped = 0;
+  out.settings = Object.assign({ budget: 0 }, (d && d.settings) || {});
+  const inCats = (Array.isArray(d && d.settings && d.settings.cats) && d.settings.cats.length)
+    ? d.settings.cats.map(normCat).filter(Boolean) : DEFAULT_CATS;
+  out.settings.cats = inCats;
+  const kindIn = k => {
+    if (k === 'income') return 'income';
+    const c = inCats.filter(x => x.id === k)[0];
+    return (c && CAT_KINDS.indexOf(c.kind) >= 0) ? c.kind : 'spend';
+  };
+  out.tx = (Array.isArray(d && d.tx) ? d.tx : []).map(t => {
+    if (!t || !t.d) { dropped++; return null; }
+    const a = Number(t.a);
+    if (!isFinite(a) || a <= 0) { dropped++; return null; }
+    const ds = String(t.d).slice(0, 10);
+    return {
+      id: String(t.id || uid()),
+      t: t.t === 'in' ? 'in' : 'out',
+      a: Math.round(a * 100) / 100,
+      c: t.c || 'personal',
+      n: typeof t.n === 'string' ? t.n : '',
+      d: ds,
+      ts: Number(t.ts) || parseYmd(ds).getTime() || Date.now(),
+      p: typeof t.p === 'string' ? t.p : '',
+      tk: CAT_KINDS.indexOf(t.tk) >= 0 ? t.tk : (t.t === 'in' ? 'income' : kindIn(t.c))
+    };
+  }).filter(Boolean);
+  out.debts = (Array.isArray(d && d.debts) ? d.debts : []).filter(x => x && x.name).map(x => ({
+    id: String(x.id || uid()),
+    k: x.k === 'owed' ? 'owed' : 'owe',
+    name: String(x.name),
+    total: Number(x.total) || 0,
+    installment: Number(x.installment) || 0,
+    rate: Number(x.rate) || 0,
+    start: x.start || ymd(new Date()),
+    pays: Array.isArray(x.pays) ? x.pays.filter(y => y && y.d && Number(y.a) > 0).map(y => ({ d: String(y.d).slice(0, 10), a: Number(y.a) })) : []
+  }));
+  out.chat = Array.isArray(d && d.chat) ? d.chat.filter(m => m && typeof m.t === 'string').slice(-60) : [];
+  out.ctx = (d && d.ctx && typeof d.ctx === 'object') ? { intent: d.ctx.intent || null, cat: d.ctx.cat || null, scope: d.ctx.scope || null, amount: d.ctx.amount == null ? null : d.ctx.amount } : null;
+  out.meta = Object.assign({ cloudAt: 0, cloudErr: '' }, (d && d.meta) || {});
+  out.v = SCHEMA;
+  return { state: out, from: from, dropped: dropped };
+}
+
 let S = blank();
 let saveWarned = false;
 function load() {
   try {
     const raw = STORE.get();
-    if (!raw) return;
+    if (!raw) return false;
     const d = JSON.parse(raw);
-    if (!d || typeof d !== 'object') return;
-    S = Object.assign(blank(), d);
-    S.settings = Object.assign({ budget: 0 }, d.settings || {});
-    S.tx = Array.isArray(d.tx) ? d.tx : [];
-    S.debts = Array.isArray(d.debts) ? d.debts : [];
-    S.chat = Array.isArray(d.chat) ? d.chat : [];
-    if (d.ctx && typeof d.ctx === 'object') CTX = { intent: d.ctx.intent || null, cat: d.ctx.cat || null, scope: d.ctx.scope || null, amount: d.ctx.amount == null ? null : d.ctx.amount };
-  } catch (e) { S = blank(); }
+    if (!d || typeof d !== 'object') return false;
+    const m = migrate(d);
+    S = m.state;
+    applyCats();
+    if (S.ctx) CTX = S.ctx;
+    if (m.from !== SCHEMA) { try { STORE.set(JSON.stringify(S)); } catch (e) {} }
+    return true;
+  } catch (e) { S = blank(); return false; }
+}
+function bootRestore(done) {
+  idbGet('current').then(raw => {
+    if (!raw) return done(false);
+    try {
+      const m = migrate(JSON.parse(raw));
+      if (!m.state.tx.length && !m.state.debts.length) return done(false);
+      S = m.state;
+      applyCats();
+      try { STORE.set(JSON.stringify(S)); } catch (e) {}
+      done(true);
+    } catch (e) { done(false); }
+  });
 }
 function save() {
-  try { STORE.set(JSON.stringify(S)); }
+  const raw = JSON.stringify(S);
+  try { STORE.set(raw); }
   catch (e) {
     if (String(e && e.message) === 'too-big') { toast('البيانات وصلت لحد التخزين المسموح هنا. صدّر نسخة احتياطية وامسح القديم.'); return; }
     if (!saveWarned) { saveWarned = true; toast('مش قادر أحفظ. المساحة المخصصة للتخزين اتملت.'); }
     if (OPTS.onStorageError) OPTS.onStorageError();
   }
+  mirror(raw);
+  cloudAuto();
+}
+
+/* ============ نسخة احتياطية كاملة (الشكل اللي أي حد يقدر يقراه) ============ */
+function backupPayload(withReport) {
+  const dates = S.tx.map(t => t.d).sort();
+  const months = {};
+  S.tx.forEach(t => { months[ymOf(t.d)] = 1; });
+  const p = {
+    app: 'masareef',
+    schema: SCHEMA,
+    v: SCHEMA,
+    exported: new Date().toISOString(),
+    counts: { tx: S.tx.length, debts: S.debts.length, months: Object.keys(months).length },
+    range: { from: dates[0] || null, to: dates.length ? dates[dates.length - 1] : null },
+    settings: { budget: Number(S.settings.budget) || 0 },
+    tx: S.tx,
+    debts: S.debts,
+    chat: S.chat || []
+  };
+  if (withReport) p.report = ENGINE.report();
+  return p;
+}
+
+/* ============ نسخة سحابية على GitHub Gist ============ */
+const CLOUD = {
+  api: 'https://api.github.com',
+  tok() { return (S.settings.cloud && S.settings.cloud.token) || ''; },
+  gid() { return (S.settings.cloud && S.settings.cloud.gist) || ''; },
+  hdr() { return { 'Authorization': 'Bearer ' + this.tok(), 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }; },
+  async find() {
+    const r = await fetch(this.api + '/gists?per_page=100', { headers: this.hdr() });
+    if (!r.ok) return null;
+    const arr = await r.json();
+    const hit = (Array.isArray(arr) ? arr : []).filter(g => g && g.files && g.files['masareef.json'])
+      .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0];
+    return hit ? hit.id : null;
+  },
+  async push() {
+    if (!this.tok()) return { ok: false, err: 'no-token' };
+    const body = JSON.stringify({
+      description: 'مصاريفي — نسخة احتياطية',
+      public: false,
+      files: { 'masareef.json': { content: JSON.stringify(backupPayload(true), null, 1) } }
+    });
+    let id = this.gid();
+    if (!id) { id = await this.find(); if (id) S.settings.cloud.gist = id; }
+    const r = await fetch(id ? this.api + '/gists/' + id : this.api + '/gists', { method: id ? 'PATCH' : 'POST', headers: this.hdr(), body: body });
+    if (!r.ok) {
+      if (r.status === 401 || r.status === 403) S.settings.cloud.bad = true;
+      S.meta.cloudErr = 'http-' + r.status;
+      return { ok: false, err: 'http-' + r.status };
+    }
+    const j = await r.json();
+    if (j && j.id) S.settings.cloud.gist = j.id;
+    if (S.settings.cloud) delete S.settings.cloud.bad;
+    S.meta.cloudAt = Date.now(); S.meta.cloudErr = '';
+    try { STORE.set(JSON.stringify(S)); } catch (e) {}
+    return { ok: true, id: j && j.id };
+  },
+  async pull() {
+    if (!this.tok()) return { ok: false, err: 'no-token' };
+    let id = this.gid();
+    if (!id) { id = await this.find(); if (!id) return { ok: false, err: 'no-gist' }; S.settings.cloud.gist = id; }
+    const r = await fetch(this.api + '/gists/' + id, { headers: this.hdr() });
+    if (!r.ok) return { ok: false, err: 'http-' + r.status };
+    const j = await r.json();
+    const f = j && j.files && j.files['masareef.json'];
+    if (!f) return { ok: false, err: 'no-file' };
+    let text = f.content;
+    if ((!text || f.truncated) && f.raw_url) { const rr = await fetch(f.raw_url); if (rr.ok) text = await rr.text(); }
+    if (!text) return { ok: false, err: 'empty' };
+    return { ok: true, text: text };
+  }
+};
+function cloudAuto() {
+  if (!(S.settings.cloud && S.settings.cloud.token) || S.settings.cloud.bad) return;
+  clearTimeout(cloudAuto._t);
+  cloudAuto._t = setTimeout(() => { CLOUD.push(); }, 6000);
 }
 
 /* ============ derived ============ */
-const outTx = () => S.tx.filter(t => t.t === 'out');
+const outTx = () => S.tx.filter(isSpend);
 const inTx = () => S.tx.filter(t => t.t === 'in');
 const txOfMonth = ym => S.tx.filter(t => ymOf(t.d) === ym).sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : (b.ts || 0) - (a.ts || 0)));
 const sum = arr => arr.reduce((a, t) => a + (Number(t.a) || 0), 0);
-const spentOf = ym => sum(txOfMonth(ym).filter(t => t.t === 'out'));
+const spentOf = ym => sum(txOfMonth(ym).filter(isSpend));
 const incomeOf = ym => sum(txOfMonth(ym).filter(t => t.t === 'in'));
 const debtPaid = d => (d.pays || []).reduce((a, p) => a + (Number(p.a) || 0), 0);
 const debtRem = d => Math.max(0, (Number(d.total) || 0) - debtPaid(d));
@@ -648,6 +895,7 @@ const NAV = [
 ];
 function go(view) { R.view = view; if (view === 'log') R.month = R.month || ymd(new Date()).slice(0, 7); render(); window.scrollTo({ top: 0 }); }
 function render() {
+  app.className = 'wrap' + (R.view === 'home' || R.view === 'log' ? '' : ' no-dock');
   nav.innerHTML = NAV.map(n => `<button data-act="go" data-view="${n.k}" class="${R.view === n.k ? 'active' : ''}">${n.icon}<span>${n.name}</span></button>`).join('');
   if (R.view === 'home') app.innerHTML = viewHome();
   else if (R.view === 'log') app.innerHTML = viewLog();
@@ -664,7 +912,7 @@ function txRow(t, opts) {
   const name = t.n && t.n.trim() ? t.n : (isOut ? c.name : 'دخل');
   const sub = isOut ? `${dayLabel(t.d)} · ${c.name}` : `${dayLabel(t.d)} · دخل`;
   return `<div class="tx" data-act="editTx" data-id="${t.id}">
-    <div class="tx-ico">${isOut ? c.icon : I.down2}</div>
+    <div class="tx-ico">${isOut ? catIcon(c) : I.down2}</div>
     <div class="tx-main"><div class="tx-name">${esc(name)}</div><div class="tx-sub">${esc(sub)}</div></div>
     <div class="tx-amt ${isOut ? 'out' : 'in'}"><span class="num">${isOut ? '−' : '+'}${fmt(t.a)}</span></div>
   </div>`;
@@ -714,8 +962,11 @@ function viewHome() {
 let A = null;
 function openAdd(tx) {
   A = tx
-    ? { editId: tx.id, type: tx.t, amount: String(tx.a), cat: tx.c || 'food', note: tx.n || '', date: tx.d }
-    : { editId: null, type: 'out', amount: '', cat: 'food', note: '', date: ymd(new Date()) };
+    ? (function () {
+        const sel = catSel(tx.c || 'food');
+        return { editId: tx.id, type: tx.t, amount: String(tx.a), cat: sel.cat, sub: sel.sub, note: tx.n || '', date: tx.d, party: tx.p || '' };
+      })()
+    : { editId: null, type: 'out', amount: '', cat: (rootsOf()[0] || { id: 'food' }).id, sub: '', note: '', date: ymd(new Date()), party: '' };
   const html = `
     <div class="sheet-head">
       <button class="x" data-act="closeSheet">${I.x}</button>
@@ -732,9 +983,7 @@ function openAdd(tx) {
       <div class="amount-rule" id="amtRule"></div>
     </div>
     <div id="catWrap">${catsHtml()}</div>
-    <div class="details">
-      <div class="d-row"><input id="noteIn" placeholder="ملاحظة (اختياري)" value="${esc(A.note)}" maxlength="60"><input id="dateIn" type="date" value="${A.date}" max="${ymd(new Date())}"></div>
-    </div>
+    <div class="details" id="detailsWrap">${detailsHtml()}</div>
     <button class="save-btn" id="saveBtn" data-act="saveTx" ${A.amount ? '' : 'disabled'}>حفظ</button>
     <div class="keypad">
       ${[1,2,3,4,5,6,7,8,9].map(d => `<button class="key" data-act="key" data-k="${d}">${d}</button>`).join('')}
@@ -749,7 +998,22 @@ function openAdd(tx) {
 }
 function catsHtml() {
   if (A.type === 'in') return '';
-  return `<div class="cats">${CATS.map(c => `<button class="cat ${A.cat === c.k ? 'on' : ''}" data-act="setCat" data-cat="${c.k}"><span class="c">${c.icon}</span><span>${c.name}</span></button>`).join('')}</div>`;
+  const roots = rootsOf().filter(c => c.kind !== 'income');
+  const kids = A.cat ? childrenOf(A.cat) : [];
+  const onRoot = c => A.cat === c.id || (A.sub && catOf(A.sub).parent === c.id);
+  return `<div class="cats">${roots.map(c => `<button class="cat ${onRoot(c) ? 'on' : ''}" data-act="setCat" data-cat="${esc(c.id)}"><span class="c">${catIcon(c)}</span><span>${esc(c.name)}</span></button>`).join('')}</div>` +
+    (kids.length ? `<div class="subcats">${kids.map(k => `<button data-act="setSub" data-sub="${esc(k.id)}" class="${A.sub === k.id ? 'on' : ''}">${esc(k.name)}</button>`).join('')}</div>` : '');
+}
+function detailsHtml() {
+  const money = A.type === 'out' && catKindOf(A.sub || A.cat) === 'money';
+  return `<div class="d-row"><input id="noteIn" placeholder="ملاحظة (اختياري)" value="${esc(A.note)}" maxlength="60"><input id="dateIn" type="date" value="${A.date}" max="${ymd(new Date())}"></div>` +
+    (money ? `<div class="d-row"><span>الطرف التاني</span><input id="partyIn" placeholder="اسم الشخص أو الجهة" value="${esc(A.party || '')}" maxlength="40"></div>` : '');
+}
+function keepDraft() {
+  const n = $('#noteIn'), d = $('#dateIn'), pt = $('#partyIn');
+  if (n) A.note = n.value;
+  if (d && d.value) A.date = d.value;
+  if (pt) A.party = pt.value;
 }
 function keyPress(k) {
   if (!A) return;
@@ -770,16 +1034,19 @@ function keyPress(k) {
 function saveTx() {
   const amount = Number(A.amount);
   if (!(amount > 0)) { toast('اكتب مبلغ أكبر من صفر'); return; }
-  const noteIn = $('#noteIn'), dateIn = $('#dateIn');
+  const noteIn = $('#noteIn'), dateIn = $('#dateIn'), partyIn = $('#partyIn');
   const note = noteIn ? noteIn.value.trim() : A.note;
   const date = dateIn && dateIn.value ? dateIn.value : A.date;
+  const party = partyIn ? partyIn.value.trim() : (A.party || '');
+  const cat = A.type === 'in' ? 'income' : (A.sub || A.cat);
+  const tk = A.type === 'in' ? 'income' : catKindOf(cat);
   if (A.editId) {
     const t = S.tx.find(x => x.id === A.editId);
-    if (t) { t.a = amount; t.t = A.type; t.c = A.type === 'in' ? 'income' : A.cat; t.n = note; t.d = date; }
+    if (t) { t.a = amount; t.t = A.type; t.c = cat; t.n = note; t.d = date; t.p = party; t.tk = tk; }
     toast('اتعدلت');
   } else {
-    S.tx.push({ id: uid(), t: A.type, a: amount, c: A.type === 'in' ? 'income' : A.cat, n: note, d: date, ts: Date.now() });
-    toast(A.type === 'out' ? 'اتسجل المصروف' : 'اتسجل الدخل');
+    S.tx.push({ id: uid(), t: A.type, a: amount, c: cat, n: note, d: date, ts: Date.now(), p: party, tk: tk });
+    toast(tk === 'money' ? 'اتسجلت الحركة' : (A.type === 'out' ? 'اتسجل المصروف' : 'اتسجل الدخل'));
   }
   save(); closeSheet(); A = null; render();
 }
@@ -825,10 +1092,168 @@ function openMonthPicker() {
     <div class="months">${opts.join('')}</div>`);
 }
 
+/* ============ محرّك الحساب ============
+   كل رقم هنا محسوب من العمليات المسجلة. مفيش تقدير ولا تخمين، ومفيش أي موديل
+   بيعمل حساب. الشات (المرحلة ٣) هيسأل المحرّك ده ويصيغ الجواب بس. */
+const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+const ENGINE = {
+  month(ym) {
+    ym = ym || ymd(new Date()).slice(0, 7);
+    const all = txOfMonth(ym);
+    const outs = all.filter(isSpend), ins = all.filter(t => t.t === 'in');
+    const spent = sum(outs), income = sum(ins);
+    const parts = ym.split('-').map(Number);
+    const dim = new Date(parts[0], parts[1], 0).getDate();
+    const now = new Date();
+    const isCurrent = ym === ymd(now).slice(0, 7);
+    const daysElapsed = isCurrent ? Math.min(now.getDate(), dim) : dim;
+    const budget = Number(S.settings.budget) || 0;
+    return {
+      ym: ym, label: monthLabel(ym), isCurrent: isCurrent,
+      spent: r2(spent), income: r2(income), net: r2(income - spent),
+      count: all.length, outCount: outs.length, inCount: ins.length,
+      avgPerDay: r2(spent / (daysElapsed || 1)),
+      avgPerTx: outs.length ? r2(spent / outs.length) : 0,
+      daysElapsed: daysElapsed, daysInMonth: dim,
+      daysLeft: isCurrent ? dim - now.getDate() + 1 : 0,
+      projected: r2((spent / (daysElapsed || 1)) * dim),
+      budget: budget, budgetLeft: budget ? r2(budget - spent) : null,
+      budgetPct: budget ? Math.round(spent / budget * 100) : null,
+      firstDate: all.length ? all[all.length - 1].d : null,
+      lastDate: all.length ? all[0].d : null
+    };
+  },
+  categories(ym) {
+    const m = this.month(ym);
+    const prevYm = addMonths(m.ym, -1);
+    const rows = {};
+    txOfMonth(m.ym).filter(isSpend).forEach(t => {
+      const k = t.c || 'personal';
+      const r = rows[k] = rows[k] || { key: k, name: catOf(k).name, total: 0, count: 0 };
+      r.total += Number(t.a) || 0; r.count++;
+    });
+    const prevCats = monthCats(prevYm);
+    const list = Object.keys(rows).map(k => {
+      const r = rows[k];
+      const prev = Number(prevCats[k]) || 0;
+      const a3 = catAvg(k, m.ym, 3);
+      return {
+        key: k, name: r.name, total: r2(r.total), count: r.count,
+        share: m.spent ? Math.round(r.total / m.spent * 100) : 0,
+        prev: r2(prev), delta: r2(r.total - prev),
+        avg3: a3 == null ? null : r2(a3)
+      };
+    }).sort((a, b) => b.total - a.total);
+    return { ym: m.ym, total: m.spent, list: list };
+  },
+  compare(ym) {
+    const cur = this.month(ym);
+    const prevYm = addMonths(cur.ym, -1);
+    const prev = this.month(prevYm);
+    const cc = this.categories(cur.ym).list, pc = this.categories(prevYm).list;
+    const keys = [];
+    cc.forEach(c => { if (keys.indexOf(c.key) < 0) keys.push(c.key); });
+    pc.forEach(c => { if (keys.indexOf(c.key) < 0) keys.push(c.key); });
+    const byCat = keys.map(k => {
+      const a = cc.filter(c => c.key === k)[0], b = pc.filter(c => c.key === k)[0];
+      const curV = a ? a.total : 0, prevV = b ? b.total : 0;
+      return { key: k, name: catOf(k).name, cur: curV, prev: prevV, delta: r2(curV - prevV) };
+    }).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+    const delta = cur.spent - prev.spent;
+    return {
+      ym: cur.ym, prevYm: prevYm, spent: cur.spent, prevSpent: prev.spent,
+      delta: r2(delta), pct: prev.spent ? Math.round(delta / prev.spent * 100) : null,
+      byCategory: byCat
+    };
+  },
+  largest(ym, n) {
+    const list = txOfMonth(ym || ymd(new Date()).slice(0, 7)).filter(isSpend)
+      .slice().sort((a, b) => (Number(b.a) || 0) - (Number(a.a) || 0)).slice(0, n || 5);
+    return list.map(t => ({
+      id: t.id, name: (t.n && t.n.trim()) ? t.n : catOf(t.c).name,
+      cat: t.c, catName: catOf(t.c).name, amount: r2(Number(t.a) || 0), date: t.d, party: t.p || ''
+    }));
+  },
+  /* بيدوّر على كلمة في الملاحظة الأول، ولو مفيش بيدوّر في اسم التصنيف */
+  matchTx(term) {
+    const q = norm0(term);
+    if (!q) return { rows: [], by: 'none' };
+    const outs = S.tx.filter(isSpend);
+    const byNote = outs.filter(t => norm0(t.n || '').indexOf(q) >= 0);
+    if (byNote.length) return { rows: byNote, by: 'note' };
+    const ck = catFromText(q);
+    if (ck) return { rows: outs.filter(t => t.c === ck), by: 'category' };
+    return { rows: [], by: 'none' };
+  },
+  spendOn(term, ym) {
+    const m = this.matchTx(term);
+    const rows = ym ? m.rows.filter(t => ymOf(t.d) === ym) : m.rows;
+    const byMonth = {};
+    rows.forEach(t => { const k = ymOf(t.d); byMonth[k] = r2((byMonth[k] || 0) + (Number(t.a) || 0)); });
+    const list = rows.slice().sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : (b.ts || 0) - (a.ts || 0)));
+    return {
+      term: term, matchedBy: m.by, total: r2(sum(rows)), count: rows.length,
+      avg: rows.length ? r2(sum(rows) / rows.length) : 0,
+      byMonth: byMonth,
+      last: list.length ? list[0].d : null,
+      first: list.length ? list[list.length - 1].d : null,
+      list: list.slice(0, 10).map(t => ({ date: t.d, amount: r2(Number(t.a) || 0), name: t.n || catOf(t.c).name, party: t.p || '' }))
+    };
+  },
+  lastOn(term) {
+    const m = this.matchTx(term);
+    if (!m.rows.length) return null;
+    const last = m.rows.slice().sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : (b.ts || 0) - (a.ts || 0)))[0];
+    return {
+      date: last.d, amount: r2(Number(last.a) || 0), name: last.n || catOf(last.c).name,
+      cat: last.c, catName: catOf(last.c).name, matchedBy: m.by, party: last.p || ''
+    };
+  },
+  /* علاقات الفلوس: سلف ودين وتحويلات — منفصلة تمامًا عن المصاريف */
+  money(ym) {
+    const rows = S.tx.filter(t => isMoney(t) && (!ym || ymOf(t.d) === ym));
+    const byParty = {};
+    rows.forEach(t => {
+      const party = (t.p || '').trim() || 'بدون اسم';
+      const v = Number(t.a) || 0;
+      byParty[party] = r2((byParty[party] || 0) + (t.t === 'in' ? -v : v));
+    });
+    return {
+      count: rows.length,
+      out: r2(sum(rows.filter(t => t.t === 'out'))),
+      in: r2(sum(rows.filter(t => t.t === 'in'))),
+      byParty: byParty
+    };
+  },
+  report() {
+    const cur = ymd(new Date()).slice(0, 7);
+    const months = [0, 1, 2, 3, 4, 5].map(i => addMonths(cur, -i));
+    return {
+      generated: new Date().toISOString(),
+      currency: 'EGP',
+      today: ymd(new Date()),
+      current: this.month(cur),
+      previous: this.month(addMonths(cur, -1)),
+      compare: this.compare(cur),
+      categories: this.categories(cur).list,
+      months: months.map(ym => { const m = this.month(ym); return { ym: ym, spent: m.spent, income: m.income, count: m.count }; }),
+      largest: this.largest(cur, 5),
+      money: this.money(cur),
+      recurring: recurringItems(),
+      debts: S.debts.map(d => ({
+        name: d.name, kind: d.k === 'owed' ? 'owed' : 'owe',
+        total: Number(d.total) || 0, paid: r2(debtPaid(d)), remaining: r2(debtRem(d)),
+        installment: Number(d.installment) || 0, nextDue: ymd(nextDueDate(d))
+      })),
+      allTime: { spent: r2(sum(S.tx.filter(isSpend))), income: r2(sum(S.tx.filter(t => t.t === 'in'))), tx: S.tx.length }
+    };
+  }
+};
+
 /* ============ log / month ============ */
 function catBreakdown(ym) {
   const rows = {};
-  txOfMonth(ym).filter(t => t.t === 'out').forEach(t => { rows[t.c] = (rows[t.c] || 0) + (Number(t.a) || 0); });
+  txOfMonth(ym).filter(isSpend).forEach(t => { rows[t.c] = (rows[t.c] || 0) + (Number(t.a) || 0); });
   const total = Object.values(rows).reduce((a, b) => a + b, 0);
   return { total, list: Object.keys(rows).map(k => ({ k, v: rows[k], pct: total ? Math.round((rows[k] / total) * 100) : 0 })).sort((a, b) => b.v - a.v) };
 }
@@ -851,6 +1276,7 @@ function viewLog() {
   const groups = {};
   list.forEach(t => { (groups[t.d] = groups[t.d] || []).push(t); });
   const days = Object.keys(groups).sort().reverse();
+  const big = ENGINE.largest(ym, 5);
   return `
   <div class="topbar">
     <button class="month-btn" style="font-size:22px" data-act="pickMonth">${monthLabel(ym)} ${I.chev}</button>
@@ -870,8 +1296,16 @@ function viewLog() {
     </div>`).join('')}
   </div>` : ''}
   ${delta}
+  ${big.length > 1 ? `<div class="card">
+    <div class="card-title">أكبر ٥ مصاريف</div>
+    <div class="card-sub">أغلى العمليات في ${monthLabel(ym)} — دوس على أي واحدة تعدّلها</div>
+    ${big.map(t => `<button class="rep-row" style="width:100%;text-align:start" data-act="editTx" data-id="${esc(t.id)}">
+      <div class="r-name">${esc(t.name)}<div class="small" style="margin-top:2px">${esc(t.catName)} · ${dayLabel(t.date)}</div></div>
+      <div class="r-val"><span class="num">${fmt(t.amount)}</span></div>
+    </button>`).join('')}
+  </div>` : ''}
   <div class="sec-head"><h2>عمليات الشهر</h2><span class="small"><span class="num">${list.length}</span> عملية</span></div>
-  ${list.length ? `<div class="card list">${days.map(d => `<div class="day-head"><span>${dayLabel(d)}</span><span class="num">${sum(groups[d].filter(t => t.t === 'out')) > 0 ? fmt(sum(groups[d].filter(t => t.t === 'out'))) : ''}</span></div>${groups[d].map(t => txRow(t)).join('')}`).join('')}</div>`
+  ${list.length ? `<div class="card list">${days.map(d => `<div class="day-head"><span>${dayLabel(d)}</span><span class="num">${sum(groups[d].filter(isSpend)) > 0 ? fmt(sum(groups[d].filter(isSpend))) : ''}</span></div>${groups[d].map(t => txRow(t)).join('')}`).join('')}</div>`
       : `<div class="card"><div class="empty"><b>مفيش عمليات في ${monthLabel(ym)}</b>اختار شهر تاني من فوق، أو سجل مصروف جديد</div></div>`}
   <button class="cta dock" data-act="add">سجل مصروف ${I.plus}</button>`;
 }
@@ -1006,14 +1440,14 @@ function doPay(id) {
 /* ============ analysis ============ */
 function monthCats(ym) {
   const m = {};
-  txOfMonth(ym).filter(t => t.t === 'out').forEach(t => { m[t.c] = (m[t.c] || 0) + (Number(t.a) || 0); });
+  txOfMonth(ym).filter(isSpend).forEach(t => { m[t.c] = (m[t.c] || 0) + (Number(t.a) || 0); });
   return m;
 }
 function recurringItems() {
   const now = ymd(new Date()).slice(0, 7);
   const yms = [0, 1, 2].map(i => addMonths(now, -i));
   const map = {};
-  S.tx.filter(t => t.t === 'out').forEach(t => {
+  S.tx.filter(isSpend).forEach(t => {
     const ym = ymOf(t.d);
     if (yms.indexOf(ym) < 0) return;
     const label = (t.n || '').trim() || catOf(t.c).name;
@@ -1261,6 +1695,7 @@ function viewReports() {
 /* ============ settings ============ */
 function openSettings() {
   const b = Number(S.settings.budget) || 0;
+  const cloud = S.settings.cloud || {};
   openSheet(`
     <div class="sheet-head"><button class="x" data-act="closeSheet">${I.x}</button><h3>الإعدادات</h3><div class="sp"></div></div>
     <div class="form">
@@ -1270,39 +1705,236 @@ function openSettings() {
         <div class="hint">بتتطبق على كل الشهور. سيبه فاضي لو مش عايز ميزانية.</div>
       </div>
       <button class="cta" style="margin-top:0" data-act="saveBudget">حفظ الميزانية</button>
+
       <div class="divider"></div>
-      <div class="card-title">النسخ الاحتياطي</div>
-      <div class="card-sub">البيانات على تليفونك بس. صدّر ملف JSON واحفظه في مكان آمن (Files أو iCloud)، واستورده لو غيّرت التليفون.</div>
+      <div class="card-title">التصنيفات</div>
+      <div class="card-sub" id="catStatus">${CATS.length} تصنيف — تقدر تضيف وتغيّر الاسم وتمسح، والعمليات مش بتضيع.</div>
+      <button class="mini" style="width:100%;height:48px" data-act="openCats">إدارة التصنيفات</button>
+
+      <div class="divider"></div>
+      <div class="card-title">النسخة الاحتياطية</div>
+      <div class="card-sub" id="bkStatus">بقرا حالة النسخ…</div>
       <div class="f-row two">
-        <button class="mini green" style="height:50px" data-act="export">تصدير JSON</button>
-        <button class="mini" style="height:50px" data-act="importPick">استيراد</button>
+        <button class="mini green" style="height:50px" data-act="export">تنزيل ملف</button>
+        <button class="mini" style="height:50px" data-act="share">مشاركة</button>
       </div>
+      <div class="f-row two" style="margin-top:10px">
+        <button class="mini" style="height:50px" data-act="importPick">استيراد من ملف</button>
+        <button class="mini" style="height:50px" data-act="openSnaps">نسخ محفوظة</button>
+      </div>
+      <div id="snapList"></div>
       <input id="fileIn" type="file" accept=".json,application/json" style="display:none">
       <div class="f-row" style="margin-top:14px">
-        <label>أو الصق محتوى الملف هنا</label>
+        <label>أو الصق محتوى نسخة احتياطية</label>
         <textarea id="pasteIn" class="io-box" placeholder='{"app":"masareef", ...}'></textarea>
       </div>
       <div class="f-row two" style="margin-top:10px">
-        <button class="mini" style="height:48px" data-act="copyJson">انسخ النص</button>
+        <button class="mini" style="height:48px" data-act="copyJson">انسخ</button>
         <button class="mini" style="height:48px" data-act="importText">استورد من النص</button>
       </div>
+
+      <div class="divider"></div>
+      <div class="card-title">نسخة سحابية على GitHub</div>
+      <div class="card-sub">نسخة بتترفع لوحدها على حسابك في GitHub. ترجّعها على أي تليفون، وبقدر أقراها لما تطلب مني. مجانية، ومحتاجة توكن مرة واحدة بس.</div>
+      ${cloud.token ? `
+        <div class="hint">${cloud.gist ? ('مربوطة' + (S.meta.cloudAt ? ' · آخر رفع: ' + new Date(S.meta.cloudAt).toLocaleString('ar-EG') : '')) : 'التوكن متحفظ — ارفع أول نسخة'}</div>
+        ${cloud.bad ? '<div class="hint" style="color:var(--red)">GitHub رفض التوكن. اعمله واحد جديد وصلحه.</div>' : ''}
+        <div class="f-row two" style="margin-top:10px">
+          <button class="mini green" style="height:48px" data-act="cloudPush">ارفع دلوقتي</button>
+          <button class="mini" style="height:48px" data-act="cloudPull">استرجع من السحابة</button>
+        </div>
+        <button class="mini" style="height:44px;width:100%;margin-top:10px;color:var(--red)" data-act="cloudOff">اقفل النسخة السحابية</button>`
+      : `
+        <div class="hint">١. افتح <b>github.com/settings/tokens</b> واعمل توكن (classic) بصلاحية <b>gist</b> بس.<br>٢. انسخ التوكن والصقه هنا.<br>٣. اضغط شغّل.</div>
+        <div class="f-row" style="margin-top:10px"><input id="tokIn" type="password" placeholder="ghp_..." autocomplete="off" spellcheck="false" style="direction:ltr;text-align:left"></div>
+        <button class="mini green" style="height:48px;width:100%" data-act="cloudOn">شغّل</button>`}
+
       <div class="divider"></div>
       <div class="card-title">تجربة</div>
       <div class="f-row two">
-        <button class="mini" style="height:50px" data-act="demo">إضافة بيانات تجريبية</button>
+        <button class="mini" style="height:50px" data-act="demo">بيانات تجريبية</button>
         <button class="mini" style="height:50px;color:var(--red)" data-act="clearAll">مسح كل البيانات</button>
       </div>
-      <div class="hint">${OPTS.storageNote || 'مصاريفي · نسخة 1 · بياناتك محفوظة على جهازك بس.'}</div>
+      <div class="hint">${BUILD}</div>
+    </div>`);
+  refreshBackup();
+}
+function refreshBackup() {
+  const el = $('#bkStatus');
+  if (!el) return;
+  el.textContent = 'عندك ' + S.tx.length + ' عملية و' + S.debts.length + ' دين. البيانات بتتحفظ على تليفونك في مكانين، وكل يوم بتتعمل نسخة لوحدها.';
+  idbKeys().then(keys => {
+    const snaps = (keys || []).filter(k => String(k).indexOf('snap:') === 0).sort().reverse();
+    const el2 = $('#bkStatus');
+    if (!el2 || !snaps.length) return;
+    el2.textContent += ' آخر نسخة: ' + snapLabel(snaps[0]) + '.';
+  });
+}
+function snapLabel(k) {
+  const s = String(k).replace('snap:', '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const dt = parseYmd(s);
+    return dayLabel(s) + ' · ' + dt.getDate() + ' ' + MONTHS[dt.getMonth()];
+  }
+  return s;
+}
+async function showSnaps() {
+  const el = $('#snapList');
+  if (!el) return;
+  el.innerHTML = '<div class="hint" style="margin-top:10px">بقرا النسخ…</div>';
+  const keys = (await idbKeys() || []).filter(k => String(k).indexOf('snap:') === 0).sort().reverse().slice(0, 10);
+  if (!keys.length) { el.innerHTML = '<div class="hint" style="margin-top:10px">مفيش نسخ محفوظة على الجهاز لسه — بتتعمل لوحدها أول ما تسجل أي حاجة.</div>'; return; }
+  el.innerHTML = '<div class="hint" style="margin-top:10px">دوس على اليوم اللي عايز ترجّعه:</div>' +
+    keys.map(k => `<button class="mini" style="width:100%;height:46px;margin-top:8px" data-act="restoreSnap" data-k="${esc(k)}">${esc(snapLabel(k))}</button>`).join('');
+}
+async function restoreSnap(k) {
+  const raw = await idbGet(k);
+  if (!raw) { toast('النسخة دي مش موجودة'); return; }
+  let m;
+  try { m = migrate(JSON.parse(raw)); } catch (e) { toast('النسخة دي تالفة'); return; }
+  if (!(await askConfirm('ترجّع نسخة ' + snapLabel(k) + '؟ (' + m.state.tx.length + ' عملية) — اللي عندك دلوقتي هيتستبدل.'))) return;
+  const keep = S.settings.cloud;
+  S = m.state;
+  if (keep) S.settings.cloud = keep;
+  applyCats();
+  save(); closeSheet(); render();
+  toast('رجعت نسخة ' + snapLabel(k));
+}
+async function cloudOn() {
+  const inp = $('#tokIn');
+  const tok = inp ? inp.value.trim() : '';
+  if (!/^[A-Za-z0-9_]{20,}$/.test(tok)) { toast('التوكن شكله مش مظبوط'); return; }
+  S.settings.cloud = { token: tok, gist: '' };
+  save();
+  toast('بحاول أرفع أول نسخة…');
+  const r = await CLOUD.push();
+  if (r.ok) { toast('اترفعت النسخة السحابية'); }
+  else { S.settings.cloud.bad = true; save(); toast('GitHub رفض التوكن (' + r.err + ')'); }
+  closeSheet(); setTimeout(openSettings, 320);
+}
+async function cloudPushNow() {
+  toast('برفع…');
+  const r = await CLOUD.push();
+  toast(r.ok ? 'اترفعت' : 'مش عارف أرفع (' + r.err + ')');
+  closeSheet(); setTimeout(openSettings, 320);
+}
+async function cloudPullNow() {
+  const r = await CLOUD.pull();
+  if (!r.ok) { toast('مش لاقي نسخة (' + r.err + ')'); return; }
+  await applyImport(r.text, true);
+}
+function openCats() {
+  const rows = [];
+  rootsOf().forEach(c => {
+    rows.push(catMgrRow(c, false));
+    childrenOf(c.id).forEach(k => rows.push(catMgrRow(k, true)));
+  });
+  openSheet(`
+    <div class="sheet-head"><button class="x" data-act="openSettings">${I.back}</button><h3>التصنيفات</h3><div class="sp"></div></div>
+    <div class="form">
+      <div class="card-sub">تصنيفاتك انت. غيّر الاسم في أي وقت — العمليات المسجلة بتفضل مكانها. لو مسحت تصنيف عليه عمليات، هنسألك تنقلهم فين.</div>
+      ${rows.join('')}
+      <button class="cta" style="margin-top:16px" data-act="catNew">تصنيف جديد ${I.plus}</button>
+      <div class="hint">عايز تصنيف جوه تصنيف؟ دوس «+ فرعي» جنب التصنيف الكبير.</div>
     </div>`);
 }
+function catMgrRow(c, isChild) {
+  const used = S.tx.filter(t => t.c === c.id).length;
+  const kids = childrenOf(c.id).length;
+  return `<div class="rep-row" style="${isChild ? 'padding-inline-start:20px' : ''}">
+    <div class="r-name">${esc(c.name)}${c.kind === 'money' ? ' <span class="tag" style="font-size:11px">علاقة فلوس</span>' : ''}${c.kind === 'income' ? ' <span class="tag" style="font-size:11px">دخل</span>' : ''}
+      <div class="small" style="margin-top:2px">${used ? used + ' عملية' : 'مفيش عمليات'}${kids ? ' · ' + kids + ' فرعي' : ''}</div></div>
+    <div style="display:flex;gap:6px;flex:0 0 auto">
+      ${!isChild ? `<button class="mini" style="height:34px;padding:0 10px;font-size:12.5px;white-space:nowrap" data-act="catAddSub" data-id="${esc(c.id)}">+ فرعي</button>` : ''}
+      <button class="mini" style="height:34px;padding:0 10px;font-size:12.5px;white-space:nowrap" data-act="catEdit" data-id="${esc(c.id)}">تعديل</button>
+      <button class="mini" style="height:34px;padding:0 10px;font-size:12.5px;color:var(--red);white-space:nowrap" data-act="catDelete" data-id="${esc(c.id)}">مسح</button>
+    </div>
+  </div>`;
+}
+function openCatForm(id, parent) {
+  const c = id ? catOf(id) : null;
+  openSheet(`
+    <div class="sheet-head"><button class="x" data-act="openCats">${I.back}</button><h3>${c ? 'تعديل التصنيف' : 'تصنيف جديد'}</h3><div class="sp"></div></div>
+    <div class="form">
+      <div class="f-row"><label>الاسم</label><input id="catName" value="${c ? esc(c.name) : ''}" placeholder="مثال: تشطيبات كهرباء" maxlength="24"></div>
+      ${c ? '' : `<div class="f-row"><label>النوع</label><select id="catKind">
+        <option value="spend">مصروف — بيتحسب في إجمالي مصاريفك</option>
+        <option value="money">علاقة فلوس (سلف/دين/تحويل) — مش مصروف</option>
+        <option value="income">دخل</option>
+      </select></div>`}
+      ${parent ? `<div class="hint">هيتضاف تحت «${esc(catOf(parent).name)}».</div>` : ''}
+      <button class="cta" data-act="catSave" data-id="${id ? esc(id) : ''}" data-parent="${parent ? esc(parent) : ''}">حفظ</button>
+      ${c ? `<button class="mini" style="width:100%;height:46px;margin-top:12px;color:var(--red)" data-act="catDelete" data-id="${esc(c.id)}">امسح التصنيف</button>` : ''}
+    </div>`);
+}
+function catSave(id, parent) {
+  const nameEl = $('#catName');
+  const name = nameEl ? nameEl.value.trim() : '';
+  if (!name) { toast('اكتب اسم للتصنيف'); return; }
+  const kindEl = $('#catKind');
+  const list = CATS.map(c => Object.assign({}, c));
+  if (id) {
+    const c = list.filter(x => x.id === id)[0];
+    if (c) { c.name = name; if (kindEl) c.kind = kindEl.value; }
+  } else {
+    list.push({
+      id: 'c' + Date.now().toString(36) + Math.floor(Math.random() * 1000),
+      name: name, kind: kindEl ? kindEl.value : 'spend', icon: 'person', parent: parent || null
+    });
+  }
+  S.settings.cats = list;
+  applyCats(); save(); openCats();
+  toast('اتحفظ');
+}
+async function catDelete(id) {
+  const c = catOf(id);
+  const kids = childrenOf(id);
+  const used = S.tx.filter(t => t.c === id).length;
+  if (kids.length) { toast('تحته ' + kids.length + ' تصنيف فرعي — امسحهم أو غيّر مكانهم الأول'); return; }
+  if (!used) {
+    if (!(await askConfirm('تمسح تصنيف «' + c.name + '»؟'))) return;
+    S.settings.cats = CATS.filter(x => x.id !== id).map(x => Object.assign({}, x));
+    applyCats(); save(); openCats();
+    toast('اتمسح');
+    return;
+  }
+  openCatMove(id, used);
+}
+function openCatMove(id, used) {
+  const targets = CATS.filter(c => c.id !== id && c.kind !== 'income');
+  openSheet(`
+    <div class="sheet-head"><button class="x" data-act="openCats">${I.back}</button><h3>انقل العمليات</h3><div class="sp"></div></div>
+    <div class="form">
+      <div class="card-sub">تصنيف «${esc(catOf(id).name)}» عليه ${used} عملية. مش هيمسح وعملياته تضيع — اختار تصنيف تنقلهم عليه:</div>
+      ${targets.map(t => `<button class="mini" style="width:100%;height:46px;margin-top:8px" data-act="catMoveTo" data-from="${esc(id)}" data-to="${esc(t.id)}">${esc(t.name)}</button>`).join('')}
+    </div>`);
+}
+function catMoveTo(from, to) {
+  let n = 0;
+  const kind = catKindOf(to);
+  S.tx.forEach(t => { if (t.c === from) { t.c = to; t.tk = kind; n++; } });
+  S.settings.cats = CATS.filter(x => x.id !== from).map(x => Object.assign({}, x));
+  applyCats(); save(); openCats();
+  toast('اتنقلت ' + n + ' عملية واتمسح التصنيف');
+}
+
 function saveBudget() {
   const v = Number($('#budgetIn').value) || 0;
   S.settings.budget = v > 0 ? v : 0;
   save(); closeSheet(); render(); toast(v > 0 ? 'اتحفظت الميزانية' : 'اتشالت الميزانية');
 }
-function exportData() {
-  const payload = { app: 'masareef', v: 1, exported: new Date().toISOString(), settings: S.settings, tx: S.tx, debts: S.debts };
-  const text = JSON.stringify(payload, null, 2);
+function exportData(share) {
+  const text = JSON.stringify(backupPayload(true), null, 2);
+  const name = 'masareef-' + ymd(new Date()) + '.json';
+  if (share && navigator.canShare) {
+    try {
+      const file = new File([text], name, { type: 'application/json' });
+      if (navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file], title: 'نسخة مصاريفي' }).then(() => toast('اتبعتت')).catch(() => {});
+        return;
+      }
+    } catch (e) {}
+  }
   if (OPTS.isViewer) {
     const ta0 = $('#pasteIn');
     if (ta0) { ta0.value = text; ta0.select(); }
@@ -1314,38 +1946,34 @@ function exportData() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'masareef-' + ymd(new Date()) + '.json';
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast('اتصدّر الملف — دوّر عليه في Files');
+    toast('اتنزل الملف — دوّر عليه في Files');
   } catch (e) {
     toast('مش قادر أنزّل الملف. انسخ النص من الإعدادات.');
   }
   const ta = $('#pasteIn');
   if (ta) { ta.value = text; ta.select && ta.select(); }
 }
-async function applyImport(text) {
+async function applyImport(text, fromCloud) {
   let d;
   try { d = JSON.parse(text); } catch (e) { toast('الملف مش JSON صالح'); return; }
   if (!d || typeof d !== 'object') { toast('الملف مش مفهوم'); return; }
-  const tx = Array.isArray(d.tx) ? d.tx : null;
-  if (!tx) { toast('الملف مافيهوش عمليات'); return; }
-  const clean = tx.filter(t => t && t.d && Number(t.a) > 0).map(t => ({
-    id: t.id || uid(), t: t.t === 'in' ? 'in' : 'out', a: Number(t.a), c: t.c || 'personal',
-    n: typeof t.n === 'string' ? t.n : '', d: String(t.d).slice(0, 10), ts: t.ts || Date.now()
-  }));
-  const debts = (Array.isArray(d.debts) ? d.debts : []).filter(x => x && x.name).map(x => ({
-    id: x.id || uid(), k: x.k === 'owed' ? 'owed' : 'owe', name: String(x.name), total: Number(x.total) || 0,
-    installment: Number(x.installment) || 0, rate: Number(x.rate) || 0, start: x.start || ymd(new Date()),
-    pays: Array.isArray(x.pays) ? x.pays.filter(p => p && p.d && Number(p.a) > 0).map(p => ({ d: String(p.d).slice(0, 10), a: Number(p.a) })) : []
-  }));
-  if (!(await askConfirm('الاستيراد هيستبدل كل البيانات الحالية (' + S.tx.length + ' عملية). تكمل؟'))) return;
-  S.tx = clean; S.debts = debts;
-  if (d.settings && Number(d.settings.budget) > 0) S.settings.budget = Number(d.settings.budget);
+  const m = migrate(d);
+  if (!m.state.tx.length && !m.state.debts.length) { toast('الملف مافيهوش عمليات'); return; }
+  const msg = (fromCloud ? 'النسخة السحابية فيها ' : 'الاستيراد هيستبدل كل البيانات الحالية (' + S.tx.length + ' عملية) بـ')
+    + m.state.tx.length + ' عملية' + (m.state.debts.length ? ' و' + m.state.debts.length + ' دين' : '') + '. تكمل؟';
+  if (!(await askConfirm(msg))) return;
+  const keep = S.settings.cloud;
+  S = m.state;
+  if (keep) S.settings.cloud = keep;
+  applyCats();
+  if (S.ctx) CTX = S.ctx;
   save(); closeSheet(); render();
-  toast('اتستوردت ' + clean.length + ' عملية و' + debts.length + ' دين');
+  toast('اتستوردت ' + S.tx.length + ' عملية و' + S.debts.length + ' دين');
 }
 function demoData() {
   const today = new Date();
@@ -1445,7 +2073,7 @@ function spentInScope(sc) {
     for (let i = 0; i < sc.months; i++) s += spentOf(addMonths(ymd(now).slice(0, 7), -i));
     return s;
   }
-  return S.tx.filter(t => t.t === 'out' && t.d.slice(0, 4) === String(now.getFullYear())).reduce((a, t) => a + t.a, 0);
+  return S.tx.filter(t => isSpend(t) && t.d.slice(0, 4) === String(now.getFullYear())).reduce((a, t) => a + t.a, 0);
 }
 function incomeInScope(sc) {
   if (sc.kind === 'm') return incomeOf(sc.ym);
@@ -1458,7 +2086,7 @@ function incomeInScope(sc) {
   return S.tx.filter(t => t.t === 'in' && t.d.slice(0, 4) === String(now.getFullYear())).reduce((a, t) => a + t.a, 0);
 }
 function catTotalInScope(catKey, sc) {
-  const pick = t => t.t === 'out' && t.c === catKey;
+  const pick = t => isSpend(t) && t.c === catKey;
   if (sc.kind === 'm') return txOfMonth(sc.ym).filter(pick).reduce((a, t) => a + t.a, 0);
   const now = new Date();
   if (sc.kind === 'r') {
@@ -1516,6 +2144,12 @@ function botCanBuy(amount) {
   return 'دخلك ' + fmt(inc) + ' ومصروفك ' + fmt(sp) + '، فايضك ' + fmt(surplus) + '. حتى بالقسط (' + fmt(inst) + ') مش هينفع — لازم تقلل مصروفك الأول.';
 }
 function botCategory(catKey, sc, word) {
+  if (word) {
+    const so = ENGINE.spendOn(word, sc.kind === 'm' ? sc.ym : null);
+    if (so.matchedBy === 'note' && so.count) {
+      return 'صرفت على «' + word + '» ' + fmt(so.total) + ' جنيه في ' + sc.label + ' (' + so.count + ' مرة). ده كله داخل في تصنيف ' + catOf(catKey).name + '، والتصنيف كله ' + fmt(catTotalInScope(catKey, sc)) + '.';
+    }
+  }
   const v = catTotalInScope(catKey, sc);
   const total = spentInScope(sc);
   const name = catOf(catKey).name;
@@ -1612,6 +2246,20 @@ function botFixed() {
   const total = rec.reduce((a, r) => a + r.amount, 0);
   return 'عندك ' + rec.length + ' مصاريف ثابتة بـ' + fmt(total) + ' في الشهر: ' + rec.map(r => r.label + ' ' + fmt(r.amount)).join('، ') + '.';
 }
+function botLargest(sc) {
+  const ym = sc && sc.kind === 'm' ? sc.ym : ymd(new Date()).slice(0, 7);
+  const rows = ENGINE.largest(ym, 5);
+  if (!rows.length) return 'مفيش مصاريف مسجلة في ' + monthLabel(ym) + '.';
+  return 'أكبر ' + rows.length + ' مصاريف في ' + monthLabel(ym) + ': ' + rows.map((r, i) => (i + 1) + ') ' + r.name + ' ' + fmt(r.amount) + ' (' + dayLabel(r.date) + ')').join('، ') + '.';
+}
+function botLastSpend(c) {
+  const term = c.word || (c.cat ? catOf(c.cat).name : '');
+  if (!term) return 'على إيه بالظبط؟ اكتبلي: «آخر مرة صرفت على القهوة امتى؟»';
+  const r = ENGINE.lastOn(term);
+  if (!r) return 'مفيش مصروف مسجل باسم «' + term + '» — لو لسه مسجلتوش، سجله وأنا أتابعه.';
+  const extra = norm0(r.name) !== norm0(term) ? ' — ' + r.name : '';
+  return 'آخر مرة صرفت على «' + term + '» كانت ' + dayLabel(r.date) + ' (' + r.date + ') بـ' + fmt(r.amount) + ' جنيه' + extra + '.';
+}
 function botHelp() {
   return 'مش فاهم قصدك. جرب تقولي: «باقي عليا ديون قد إيه؟» ولا «أقدر أشتري حاجة بـ5000؟» ولا «صرفت كام على الأكل الشهر ده؟»';
 }
@@ -1634,7 +2282,9 @@ const P = {
   canBuy: ['ادفع', 'هقدر', 'هيأثر', 'هياثر', 'يأثر', 'هتفرق', 'لو جبت', 'اقدر اشتري', 'ينفع اشتري', 'ممكن اشتري', 'هشتري', 'اجيب', 'اشتري', 'اقدر اجيب', 'ينفع اجيب', 'معايا اشتري', 'اقدر اقسط', 'اقدر على قسط', 'هينفع اجيب', 'اقدر علي', 'ينفع اجيب', 'هقدر اشتري', 'اقدر جيب'],
   money: ['كام', 'قد ايه', 'كتير', 'زاد', 'قل', 'مصروف', 'صرفت', 'بصرف', 'خد', 'وصل', 'كلف', 'بكام', 'اد ايه'],
   remaining: ['الباقي معايا', 'الباقي كام', 'باقي معايا', 'باقي كام', 'معايا كام', 'اللي فاضل', 'اللي باقي', 'فاضل كام', 'باقيلي كام', 'باقيلي'],
-  summary: ['عملت ايه في فلوسي', 'دخل', 'خرج', 'المصاريف', 'صرفت', 'مصروفي', 'مصاريفي', 'دخلي', 'حالتي', 'ملخص', 'الشهر عامل', 'كام في الشهر', 'مصاريف الشهر', 'فاضل معايا', 'تقرير', 'مجموع مصاريفي', 'اد ايه صرفت', 'اوضاعي']
+  summary: ['عملت ايه في فلوسي', 'دخل', 'خرج', 'المصاريف', 'صرفت', 'مصروفي', 'مصاريفي', 'دخلي', 'حالتي', 'ملخص', 'الشهر عامل', 'كام في الشهر', 'مصاريف الشهر', 'فاضل معايا', 'تقرير', 'مجموع مصاريفي', 'اد ايه صرفت', 'اوضاعي'],
+  lastSpend: ['اخر مره', 'اخر مرة', 'امتي صرفت', 'امتى صرفت', 'اخر مره صرفت', 'اخر مرة صرفت', 'اخر تاريخ', 'صرفت امتي', 'صرفت امتى', 'امتي اخر مره', 'امتى اخر مره', 'اخر مره اشتريت', 'اخر مرة اشتريت'],
+  largest: ['اغلي مصاريف', 'اغلى مصاريف', 'اكبر 5', 'اكبر خمسه', 'اكبر خمسة', 'اغلي 5', 'اغلى 5', 'اكبر عمليات', 'اغلي عمليات', 'اغلى عمليات']
 };
 Object.keys(P).forEach(k => { P[k] = P[k].map(norm0); });
 Object.keys(CAT_WORDS).forEach(k => { CAT_WORDS[k] = CAT_WORDS[k].map(norm0); });
@@ -1678,6 +2328,8 @@ function classifyRaw(t, info, words) {
   if (has(t, P.budget)) return 'budget';
   if (has(t, P.fixed)) return 'fixed';
   if (has(t, P.savings)) return 'savings';
+  if (has(t, P.largest)) return 'largest';
+  if (has(t, P.lastSpend)) return 'lastSpend';
   if (has(t, P.topCats)) return 'topCats';
   if (has(t, P.canBuy)) return 'canBuy';
   const debtish = has(t, ['باقي عليا', 'فاضل عليا', 'لسه عليا', 'متبقي عليا', 'عليا', 'هخلص', 'مديون', 'عندي دين', 'عندي ديون', 'عندى دين', 'عندى ديون', 'كام دين', 'ديوني', 'اقساطي', 'مطلوب منه', 'من الدين', 'الدين']);
@@ -1734,6 +2386,8 @@ function answer(raw, noCtx) {
   else if (c.intent === 'fixed') out = botFixed();
   else if (c.intent === 'savings') out = botSavings(cat, sc);
   else if (c.intent === 'topCats') out = botTopCats(sc);
+  else if (c.intent === 'largest') out = botLargest(sc);
+  else if (c.intent === 'lastSpend') out = botLastSpend(c);
   else if (c.intent === 'canBuy') out = amount == null ? 'تمام، المبلغ كام؟ اكتبلي مثلاً: «أقدر أشتري حاجة بـ5000؟»' : botCanBuy(amount);
   else if (c.intent === 'remaining') out = botRemaining(sc);
   else if (c.intent === 'catSpend') out = botCategory(cat, sc, c.word);
@@ -1809,9 +2463,26 @@ ROOT.addEventListener('click', async ev => {
     case 'add': openAdd(null); break;
     case 'editTx': { const t = S.tx.find(x => x.id === el.getAttribute('data-id')); if (t) openAdd(t); break; }
     case 'key': keyPress(el.getAttribute('data-k')); break;
-    case 'setCat': A.cat = el.getAttribute('data-cat'); { const w = $('#catWrap'); if (w) w.innerHTML = catsHtml(); } break;
-    case 'setType': A.type = el.getAttribute('data-type');
+    case 'setCat': {
+      keepDraft();
+      const picked = el.getAttribute('data-cat');
+      if (A.cat !== picked) A.sub = '';
+      A.cat = picked;
+      const w = $('#catWrap'); if (w) w.innerHTML = catsHtml();
+      const dw = $('#detailsWrap'); if (dw) dw.innerHTML = detailsHtml();
+      break;
+    }
+    case 'setSub': {
+      keepDraft();
+      const sub = el.getAttribute('data-sub');
+      A.sub = A.sub === sub ? '' : sub;
+      const w = $('#catWrap'); if (w) w.innerHTML = catsHtml();
+      const dw = $('#detailsWrap'); if (dw) dw.innerHTML = detailsHtml();
+      break;
+    }
+    case 'setType': keepDraft(); A.type = el.getAttribute('data-type');
       { const w = $('#catWrap'); if (w) w.innerHTML = catsHtml(); }
+      { const dw = $('#detailsWrap'); if (dw) dw.innerHTML = detailsHtml(); }
       ROOT.querySelectorAll('.type-toggle button').forEach(b => b.classList.toggle('on', b.getAttribute('data-type') === A.type));
       break;
     case 'saveTx': saveTx(); break;
@@ -1842,7 +2513,26 @@ ROOT.addEventListener('click', async ev => {
       break;
     case 'settings': openSettings(); break;
     case 'saveBudget': saveBudget(); break;
-    case 'export': exportData(); break;
+    case 'export': exportData(false); break;
+    case 'share': exportData(true); break;
+    case 'openSnaps': showSnaps(); break;
+    case 'restoreSnap': restoreSnap(el.getAttribute('data-k')); break;
+    case 'cloudOn': cloudOn(); break;
+    case 'openCats': openCats(); break;
+    case 'catNew': openCatForm(null, null); break;
+    case 'catEdit': openCatForm(el.getAttribute('data-id'), null); break;
+    case 'catAddSub': openCatForm(null, el.getAttribute('data-id')); break;
+    case 'catSave': catSave(el.getAttribute('data-id') || null, el.getAttribute('data-parent') || null); break;
+    case 'catDelete': catDelete(el.getAttribute('data-id')); break;
+    case 'catMoveTo': catMoveTo(el.getAttribute('data-from'), el.getAttribute('data-to')); break;
+    case 'cloudPush': cloudPushNow(); break;
+    case 'cloudPull': cloudPullNow(); break;
+    case 'cloudOff': {
+      if (await askConfirm('تقفل النسخة السحابية؟ اللي مرفوع على GitHub هيفضل زي ما هو.')) {
+        S.settings.cloud = null; save(); closeSheet(); setTimeout(openSettings, 320);
+      }
+      break;
+    }
     case 'copyJson': {
       const ta = $('#pasteIn');
       if (!ta || !ta.value) { toast('اضغط تصدير الأول'); break; }
@@ -1857,7 +2547,10 @@ ROOT.addEventListener('click', async ev => {
     case 'demo': if (S.tx.length || S.debts.length) { if (!(await askConfirm('في بيانات موجودة بالفعل. أضيف البيانات التجريبية فوقها؟'))) return; } demoData(); break;
     case 'clearAll': {
       if (!(await askConfirm('هتمسح كل العمليات والديون والإعدادات نهائيًا. متأكد؟'))) return;
-      S = blank(); CTX = { intent: null, cat: null, scope: null, amount: null }; save(); closeSheet(); R.view = 'home'; render(); toast('اتمسحت كل البيانات');
+      const keepCloud = S.settings.cloud;
+      S = blank(); if (keepCloud) S.settings.cloud = keepCloud;
+      applyCats();
+      CTX = { intent: null, cat: null, scope: null, amount: null }; save(); closeSheet(); R.view = 'home'; render(); toast('اتمسحت كل البيانات');
       break;
     }
     case 'planStrategy': R.plan = el.getAttribute('data-s'); render(); break;
@@ -1893,10 +2586,20 @@ ROOT.addEventListener('keydown', ev => {
 });
 
 /* ============ start ============ */
-load();
+const hadLocal = load();
+if (!hadLocal) applyCats();
+if (hadLocal) mirror(JSON.stringify(S));   // أول ما يفتح، نتأكد إن في نسخة على الجهاز
 render();
+if (!hadLocal) {
+  bootRestore(function (restored) {
+    if (!restored) return;
+    if (S.ctx) CTX = S.ctx;
+    render();
+    toast('رجّعت بياناتك من النسخة المحفوظة على الجهاز');
+  });
+}
 
-return { render: render, answer: answer, classify: classify, resetCtx: function () { CTX = { intent: null, cat: null, scope: null, amount: null }; S.ctx = CTX; }, askTurn: function (q) { return answer(q); }, destroy: function () { ROOT.innerHTML = ''; } };
+return { render: render, answer: answer, classify: classify, engine: ENGINE, backup: backupPayload, migrate: migrate, cats: function () { return CATS; }, resetCtx: function () { CTX = { intent: null, cat: null, scope: null, amount: null }; S.ctx = CTX; }, askTurn: function (q) { return answer(q); }, destroy: function () { ROOT.innerHTML = ''; } };
 }
 
 </script>
@@ -1919,8 +2622,12 @@ return { render: render, answer: answer, classify: classify, resetCtx: function 
 
 <script>
 if ('serviceWorker' in navigator) {
+  var hadCtl = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadCtl) location.reload(); });
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('sw.js').catch(function () {});
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      if (reg && reg.update) reg.update();
+    }).catch(function () {});
   });
 }
 </script>
