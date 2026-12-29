@@ -347,16 +347,22 @@
     return 'تمام، سجلت ' + fmt(slots.amount) + ' جنيه ' + name + '.';
   }
   function budgetLine(data, slots) {
+    var amt = Number(slots.amount || 0);
     var b = (data.budgets && data.budgets[slots.cat]) || null;
-    if (!b) return '';
-    var after = catTotal(data, slots.cat) + Number(slots.amount || 0);
-    if (after <= b) return '';
-    return '\nخلي بالك: ' + ((CAT_BY_ID[slots.cat] || {}).name || '') + ' هيعدي الميزانية بـ' + fmt(after - b) + ' جنيه.';
+    if (b) {
+      var after = catTotal(data, slots.cat) + amt;
+      if (after > b) return '\nخلي بالك: ' + ((CAT_BY_ID[slots.cat] || {}).name || '') + ' هيعدي ميزانيته بـ' + fmt(after - b) + ' جنيه.';
+    }
+    var mb = Number(data.monthBudget || 0);
+    if (mb > 0) {
+      var afterM = monthNow(data).spent + amt;
+      if (afterM > mb) return '\nخلي بالك: مصروف الشهر هيعدي الميزانية بـ' + fmt(afterM - mb) + ' جنيه.';
+    }
+    return '';
   }
   function repeatLine(slots) {
-    if (!slots.recurring) return '';
-    var w = slots.recurring === 'daily' ? 'يوم' : slots.recurring === 'weekly' ? 'أسبوع' : 'شهر';
-    return '\nتحب أعملهالك تلقائي كل ' + w + '؟';
+    if (slots.recurring !== 'monthly') return '';
+    return '\nتحب أضيفها كفاتورة شهرية تتكرر لوحدها؟';
   }
 
   /* ============ ٧) الحالة والسؤال المعلّق ============ */
@@ -462,6 +468,15 @@
       }
       return null;
     }
+    if (p.kind === 'repeat') {
+      var ty = tokens(text).join(' ');
+      if (/^(ايوه|اه|ايوة|ايوا|ماشي|تمام|اكيد|طبعا|يلا)/.test(ty)) {
+        state.pending = null;
+        return out(state, 'تمام، هتتكرر كل شهر لوحدها.', { actions: [{ type: 'add_recurring', amount: held.amount, cat: held.cat, name: held.text, party: held.party }], pending: null });
+      }
+      if (/^(لا|لأ|مش|بلاش)/.test(ty)) { state.pending = null; return out(state, 'ماشي، سجلتها المرة دي بس.', { pending: null }); }
+      return null;
+    }
     if (p.kind === 'party') {
       w = tokens(text).filter(function (x) { return !/^\d/.test(x); })[0];
       if (w) { held.party = w; p.held = held; return finishDebt(state, held, p); }
@@ -529,8 +544,9 @@
     var name = (CAT_BY_ID[held.cat] && CAT_BY_ID[held.cat].name) || held.cat;
     var acts = [{ type: 'add_tx', kind: held.type || 'out', amount: held.amount, cat: held.cat, catName: name, date: held.date, party: held.party, note: held.text }];
     var reply = held.type === 'in' ? 'تمام، سجلت دخل ' + fmt(held.amount) + ' جنيه.' : 'تمام، سجلت ' + fmt(held.amount) + ' جنيه ' + name + '.';
-    reply += budgetLine(state.data || {}, held) + repeatLine(held);
+    reply += budgetLine(state.data || {}, held);
     if (held.party) reply += '\n(' + held.party + ')';
+    if (held.recurring === 'monthly') return ask(state, 'repeat', reply + repeatLine(held), held, { actions: acts });
     return out(state, reply, { actions: acts, pending: null });
   }
   function startDebt(state, cls, kind) {
