@@ -833,6 +833,12 @@
     }
 
 
+    /* رقم لوحده ومفيش سؤال مفتوح: مش بنسجل حاجة على طول — بنسأل الأول */
+    if (!state.pending && /^\s*\d[\d.,]*\s*(جنيه|جنية|ج\.م|الف|k)?\s*$/.test(t)) {
+      var amtB = parseAmount(text);
+      if (amtB.ok) return ask(state, 'bare_amount', 'الـ' + fmt(amtB.value) + ' دي مصروف ولا دخل؟', { amount: amtB.value });
+    }
+
     var cls = classifyIntent(text, state);
 
     var barePick = lastOptionPick(text, state);
@@ -888,8 +894,29 @@
     if (res && res.reply) res.reply = 'تمام، فهمتها: ' + opt.label + '.\n' + res.reply;
     return res;
   }
+  var DUNNO_RE = /^(مش عارف|معرفش|مش عارفه|مش متاكد|مش متأكد|مش فاكر|نسيت|تقريبا|تقريبًا|مش عارف والله)/;
+  var DUNNO_MSG = {
+    price: 'معلش، اكتب سعر تقريبي وأنا أحسبها على طول.',
+    amount: 'اكتب المبلغ اللي فاكره، ولو تقريبي مفيش مشكلة.',
+    which_amount: 'في أكتر من مبلغ — اكتب المبلغ اللي تقصده.',
+    cash_or_installments: 'تحب تدفعها كاش ولا أقساط؟',
+    months: 'اكتب عدد الشهور، من ١ لـ٦٠.',
+    save_months: 'على كام شهر تحب تحوشها؟',
+    category: 'على إيه؟ اكتب كلمة واحدة وأنا أسجلها في بندها.',
+    income: 'دخلك في الشهر كام؟ اكتب رقم تقريبي وأنا أكمل.',
+    repeat: 'تتكرر كل شهر؟ قوللي أيوه ولا لأ.',
+    newcat: 'أعمله بند جديد وأسجل فيه؟ أيوه ولا لأ.',
+    party: 'مين الشخص؟ اكتب اسمه.',
+    jameya_share: 'بتدفع كام في الشهر في الجمعية؟',
+    jameya_months: 'على كام شهر الجمعية؟',
+    bulk_total: 'إجمالي المصاريف اللي في دماغك كام؟'
+  };
   function consumePending(state, text, cls) {
     var p = state.pending, held = p.held || {}, amt, cat, w;
+    /* «مش عارف» = إجابة، مش كلام جديد: نطمّن ونسيب السؤال مفتوح */
+    if (DUNNO_RE.test(normalise(text))) {
+      return out(state, DUNNO_MSG[p.kind] || 'معلش، قوللي أقرب حاجة في دماغك وأنا أكمل.', { pending: p });
+    }
     if (p.kind === 'amount' || p.kind === 'which_amount') {
       amt = parseAmount(text);
       if (amt.ok) { held.amount = amt.value; p.held = held; return continueRecord(state, held, p); }
@@ -1005,6 +1032,9 @@
     }
     if (p.kind === 'price') {
       amt = parseAmount(text);
+      if (amt.ok && amt.value > 0 && amt.value < 100) {
+        return out(state, 'الـ' + fmt(amt.value) + ' جنيه؟ ولا قصدك ' + fmt(amt.value * 1000) + '؟ اكتب الرقم كامل وأنا أكمل.', { pending: p });
+      }
       if (amt.ok) {
         held.price = amt.value; p.held = held;
         var d = state.data || {}, av = avgOf(d), inc = incomeOf(d), sp = round2(inc.income - av.avgExpense);
@@ -1012,6 +1042,16 @@
         if (sp <= 0) return ask(state, 'cash_or_installments', 'متوسط مصروفك أكتر من دخلك بـ' + fmt(-sp) + ' في الشهر، فمفيش فايض تحوش منه. تحب ' + payQ(held.thing), held);
         return ask(state, 'cash_or_installments', 'تمام. ' + payQ(held.thing), held);
       }
+      return null;
+    }
+    if (p.kind === 'bare_amount') {
+      var tb = normalise(text);
+      if (/(مصروف|صرفت|دفعت|خرج|اشتريت|كلت)/.test(tb)) { held.type = 'out'; p.held = held; return ask(state, 'category', 'على إيه الـ' + fmt(held.amount) + '؟', held); }
+      if (/(دخل|قبضت|مرتب|راتب|جالي|وصلني|استلمت|حولت|تحويل)/.test(tb)) {
+        state.pending = null;
+        return out(state, 'تمام، سجلت دخل ' + fmt(held.amount) + ' جنيه.', { actions: [{ type: 'add_tx', kind: 'in', amount: held.amount, cat: 'income', note: 'دخل' }], pending: null });
+      }
+      if (/(مش|بلاش|لا|سيب|الغي)/.test(tb)) { state.pending = null; return out(state, 'خلاص سيبناها.', { pending: null }); }
       return null;
     }
     if (p.kind === 'jameya_share') {
@@ -1237,7 +1277,63 @@
   }
 
   /* ============ ١٣) الأسئلة والمقارنة ============ */
-  function queryTotal(state) {
+  /* الفترة اللي بيسأل عنها: النهاردة / امبارح / الأسبوع ده */
+  function addDays(ymdStr, n) {
+    var p = String(ymdStr || '').split('-').map(Number);
+    if (p.length !== 3 || !p[0]) return ymdStr;
+    var dt = new Date(p[0], p[1] - 1, p[2]);
+    dt.setDate(dt.getDate() + n);
+    function z(x) { return (x < 10 ? '0' : '') + x; }
+    return dt.getFullYear() + '-' + z(dt.getMonth() + 1) + '-' + z(dt.getDate());
+  }
+  function weekStart(ymdStr) {
+    var p = String(ymdStr || '').split('-').map(Number);
+    if (p.length !== 3 || !p[0]) return ymdStr;
+    var dt = new Date(p[0], p[1] - 1, p[2]);
+    var back = (dt.getDay() + 1) % 7;          /* الأسبوع بيبدأ السبت */
+    return addDays(ymdStr, -back);
+  }
+  function periodOf(t) {
+    if (/(النهارده|النهاردة|اليوم|دلوقتي)/.test(t)) return 'today';
+    if (/(امبارح|امس|البارحه)/.test(t)) return 'yesterday';
+    if (/(الاسبوع ده|الاسبوع دا|هذا الاسبوع|الاسبوع الحالي)/.test(t)) return 'week';
+    return null;
+  }
+  /* مجموع أيام من data.days (بيجيها التطبيق) — بيرجع null لو مفيش أيام أصلاً */
+  function sumDays(data, from, to, cat) {
+    var days = (data && data.days) || null;
+    if (!days) return null;
+    var sum = 0;
+    Object.keys(days).forEach(function (k) {
+      if (k < from || k > to) return;
+      var rec = days[k] || {};
+      if (cat) sum += Number((rec.c || {})[cat] || 0);
+      else sum += Number(rec.t || 0);
+    });
+    return round2(sum);
+  }
+  function periodLabel(per, data) {
+    if (per === 'today') return 'النهاردة';
+    if (per === 'yesterday') return 'امبارح';
+    if (per === 'week') return 'الأسبوع ده';
+    return 'الشهر ده';
+  }
+  function queryTotal(state, text) {
+    var d = state.data || {};
+    var per = periodOf(normalise(text || ''));
+    if (per) {
+      var today = d.today || '';
+      var from = per === 'today' ? today : (per === 'yesterday' ? addDays(today, -1) : weekStart(today));
+      var to = per === 'yesterday' ? addDays(today, -1) : today;
+      var v = sumDays(d, from, to, null);
+      var lab = periodLabel(per, d);
+      if (v === null) return out(state, 'مش عندي تفصيل يوم بيوم لسه — بس الشهر ده صرفت ' + fmt(monthNow(d).spent) + ' جنيه.', {});
+      if (!v) return out(state, 'مفيش مصاريف مسجلة ' + lab + '.', {});
+      return out(state, 'صرفت ' + lab + ' ' + fmt(v) + ' جنيه.', {});
+    }
+    return queryTotalMonth(state);
+  }
+  function queryTotalMonth(state) {
     var d = state.data || {}, cur = monthNow(d), ms = monthsOf(d);
     var prev = ms.filter(function (m) { return m.ym < d.ym; })[0];
     var msg = 'صرفت الشهر ده ' + fmt(cur.spent) + ' جنيه.';
@@ -1249,6 +1345,17 @@
   }
   function queryCategory(state, cls) {
     var d = state.data || {}, cat = cls.slots.cat.id, name = (CAT_BY_ID[cat] || {}).name || cat;
+    var perC = periodOf(normalise(cls.slots.text || ''));
+    if (perC) {
+      var todayC = d.today || '';
+      var fromC = perC === 'today' ? todayC : (perC === 'yesterday' ? addDays(todayC, -1) : weekStart(todayC));
+      var toC = perC === 'yesterday' ? addDays(todayC, -1) : todayC;
+      var vc = sumDays(d, fromC, toC, cat);
+      var labC = periodLabel(perC, d);
+      if (vc === null) { /* مفيش أيام: نكمل بالشهر */ }
+      else if (!vc) return out(state, 'مفيش مصاريف على ' + name + ' ' + labC + '.', {});
+      else return out(state, name + ' ' + labC + ': ' + fmt(vc) + ' جنيه.', {});
+    }
     var total = catTotal(d, cat), spent = monthNow(d).spent;
     var lim = Number((d.budgets || {})[cat] || 0);
     if (!total) {
@@ -1341,7 +1448,7 @@
       case 'record_in': return startRecord(state, cls, 'in');
       case 'record_lend': return startDebt(state, cls, 'lend');
       case 'record_borrow': return startDebt(state, cls, 'borrow');
-      case 'query_total': return queryTotal(state);
+      case 'query_total': return queryTotal(state, cls.slots.text);
       case 'query_category': return queryCategory(state, cls);
       case 'query_left': return queryLeft(state);
       case 'query_debt': return queryDebt(state);
