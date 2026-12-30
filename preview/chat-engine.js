@@ -310,7 +310,7 @@
     }
     if (/(حاجات كتير|هصرف كتير|عايز اصرف كتير|مصاريف كتير الشهر)/.test(t)) return { intent: 'scenario_bulk', slots: slots };
     if (/(اكتر|اكبر|اعلي).{0,12}(بند|حاجه|حاجة)|(بند|حاجه).{0,12}(اكتر|اكبر)|فلوسي (رايحه|بتروح)|بصرف عليها|بتصرف عليها|فلوسي بتتصرف فين/.test(t)) return { intent: 'query_biggest', slots: slots };
-    if (/(احوش|اوفر|هدف|عايز اوصل لـ|عايز اجمع)/.test(t)) return { intent: 'scenario_save', slots: slots };
+    if (/(احوش|اوفر|هدف|عايز اوصل لـ|عايز اجمع|اوفر ازاي|ازاي اوفر|اعمل ايه عشان اوفر|علمني احوش|طريقه اوفر|ازاي احوش)/.test(t)) return { intent: 'scenario_save', slots: slots };
     if (/(لو |اقدر|هقدر|هشتري|اشتري(?!ت)|هجيب|اجيب|ناوي|محتاج اشتري|عايز اشتري|عايز اجيب)/.test(t)) return { intent: 'scenario_buy', slots: slots };
     if (/(قارن|الفرق بين|اكتر من الشهر|اقل من الشهر|الشهر اللي فات)/.test(t)) return { intent: 'compare', slots: slots };
     /* ديون وسلف */
@@ -759,6 +759,9 @@
     return r;
   }
   function ask(state, kind, question, held, extra) {
+    if (kind === 'pick_intent') {
+      state.lastOptions = { options: (held && held.options) || [], at: state.turns, text: (held && held.text) || '', slots: (held && held.slots) || {} };
+    }
     state.pending = {
       kind: kind, question: question, reask: question,
       held: held || {}, noProgress: 0, askedAt: state.turns,
@@ -832,6 +835,9 @@
 
     var cls = classifyIntent(text, state);
 
+    var barePick = lastOptionPick(text, state);
+    if (barePick) return barePick;
+
     if (state.pending) {
       var used = consumePending(state, text, cls);
       if (used) return used;
@@ -866,6 +872,22 @@
     return handle(state, cls, text);
   }
 
+  /* رقم لوحده بعد ما عرضنا اختيارات = اختيار، مش مبلغ */
+  function lastOptionPick(text, state) {
+    var m = normalise(text).match(/^([1-9])$/);
+    if (!m || !state || !state.lastOptions) return null;
+    var lo = state.lastOptions;
+    if ((state.turns || 0) - (lo.at || 0) > 4) return null;
+    var opt = (lo.options || [])[Number(m[1]) - 1];
+    if (!opt) return null;
+    memLearn(lo.text || text, opt.intent);
+    var saved = lo.slots || {};
+    state.pending = null;
+    state.lastOptions = null;
+    var res = handle(state, { intent: opt.intent, slots: saved, reply: null }, lo.text || text);
+    if (res && res.reply) res.reply = 'تمام، فهمتها: ' + opt.label + '.\n' + res.reply;
+    return res;
+  }
   function consumePending(state, text, cls) {
     var p = state.pending, held = p.held || {}, amt, cat, w;
     if (p.kind === 'amount' || p.kind === 'which_amount') {
@@ -1198,7 +1220,7 @@
     var d = state.data || {}, sp = surplusOf(d);
     if (sp <= 0) return out(state, 'متوسط مصروفك أكتر من دخلك، مفيش فايز أحوش منه. نبدأ نقلل مصروف الأول؟', { pending: null });
     var need = Math.max(1, Math.ceil(held.target / sp));
-    return out(state, 'عشان توصل لـ' + fmt(held.target) + '، محتاج تحوش ' + fmt(sp) + ' في الشهر — يعني ' + need + ' شهر.', { pending: null });
+    return out(state, 'عشان توصل لـ' + fmt(held.target) + '، محتاج تحوش ' + fmt(sp) + ' في الشهر — يعني ' + monthsWord(need) + '.', { pending: null });
   }
   function jameyaAdvice(state, held, p) {
     state.pending = null;
@@ -1250,6 +1272,32 @@
     var msg = owe ? 'عليك ' + fmt(owe) + ' جنيه.' : 'مفيش عليك حاجة مسجلة.';
     if (owed) msg += ' وليك ' + fmt(owed) + ' جنيه.';
     return out(state, msg, {});
+  }
+  function monthsWord(n) {
+    n = Number(n) || 0;
+    if (n === 1) return 'شهر';
+    if (n === 2) return 'شهرين';
+    if (n >= 3 && n <= 10) return n + ' شهور';
+    return n + ' شهر';
+  }
+  function biggestCat(d) {
+    var cur = monthNow(d || {}), cats = (cur && cur.cats) || {}, best = null;
+    Object.keys(cats).forEach(function (k) { var v = Number(cats[k]) || 0; if (v > 0 && (!best || v > best.v)) best = { id: k, v: v }; });
+    if (!best) return null;
+    best.name = (CAT_BY_ID[best.id] && CAT_BY_ID[best.id].name) || best.id;
+    return best;
+  }
+  /* «ازاي اوفر؟» من غير مبلغ: نصيحة من أرقامه هو */
+  function saveHow(state) {
+    state.pending = null;
+    var d = state.data || {}, sp = surplusOf(d);
+    if (sp <= 0) return out(state, 'متوسط مصروفك أكتر من دخلك، مفيش فاضل أحوش منه. نبدأ نقلل مصروف الأول؟', { pending: null });
+    var put = round2(sp * 0.5);
+    var months5 = Math.max(1, Math.ceil(5000 / put));
+    var msg = 'فاضلك في الشهر حوالي ' + fmt(sp) + '. لو حطيت نصه — ' + fmt(put) + ' — يبقى 5٬000 في ' + monthsWord(months5) + '.';
+    var big = biggestCat(d);
+    if (big) msg += '\nوأسهل حاجة تقلل منها ' + big.name + ': ' + fmt(big.v) + ' الشهر ده.';
+    return out(state, msg, { pending: null });
   }
   function queryBiggest(state) {
     var d = state.data || {}, cur = monthNow(d);
@@ -1325,7 +1373,7 @@
           nums.forEach(function (x) { if (x !== months && x > target) target = x; });
           if (target) return saveAdvice(state, { target: target, wantMonths: months }, null);
         }
-        return ask(state, 'goal', 'عايز توصل لكام؟', {});
+        return saveHow(state);
       case 'scenario_cash_vs_inst': {
         var nums = (normalise(text).match(/\d+/g) || []).map(Number);
         var mo = normalise(text).match(/(\d+)\s*شهر/);
