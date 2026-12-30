@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>معاينة عقل الشات — مصاريفي</title>
+<style>
+  :root{--bg:#F5F6F7;--card:#fff;--ink:#15191A;--ink2:#5A6063;--ink3:#8A9095;--green:#0E7C66;--line:#E7E9EB}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,Arial,sans-serif}
+  .wrap{max-width:520px;margin:0 auto;padding:14px 14px 90px}
+  h1{font-size:20px;margin:6px 0 2px}
+  .sub{color:var(--ink3);font-size:12.5px;margin-bottom:12px}
+  .tabs{display:flex;gap:8px;margin-bottom:12px}
+  .tabs button{flex:1;padding:10px;border:0;border-radius:12px;background:#E9EBED;color:var(--ink2);font:inherit;font-weight:600}
+  .tabs button.on{background:var(--green);color:#fff}
+  .note{background:#FFF7E6;border:1px solid #F3E3BE;color:#7A5B12;border-radius:12px;padding:9px 12px;font-size:12.5px;margin-bottom:12px}
+  .log{display:flex;flex-direction:column;gap:8px;min-height:220px;margin-bottom:12px}
+  .m{max-width:88%;padding:10px 13px;border-radius:16px;white-space:pre-wrap;word-break:break-word}
+  .m.u{background:var(--green);color:#fff;align-self:flex-end;border-bottom-left-radius:6px}
+  .m.b{background:var(--card);border:1px solid var(--line);align-self:flex-start;border-bottom-right-radius:6px}
+  .m.sys{align-self:center;background:#EEF1F2;color:var(--ink3);font-size:12px;padding:5px 10px;border-radius:10px}
+  .act{align-self:flex-start;font-size:11.5px;color:var(--ink3);direction:ltr;text-align:left;background:#F0F2F3;border-radius:8px;padding:4px 8px;font-family:ui-monospace,Menlo,monospace}
+  .pend{align-self:flex-start;font-size:11.5px;color:#7A5B12;background:#FFF7E6;border-radius:8px;padding:4px 8px}
+  .row{display:flex;gap:8px}
+  input{flex:1;padding:13px 14px;border:1px solid var(--line);border-radius:14px;font:inherit;background:#fff}
+  button.send{padding:0 18px;border:0;border-radius:14px;background:var(--green);color:#fff;font:inherit;font-weight:700}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+  .chips button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 11px;font:inherit;font-size:12.5px;color:var(--ink2)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+  .big{font-size:26px;font-weight:800;color:var(--green)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td,th{padding:5px 4px;border-bottom:1px solid var(--line);text-align:right}
+  .fail{color:#B42318}
+  .ok{color:var(--green)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;direction:ltr;display:inline-block}
+  .ghost{background:#fff;border:1px solid var(--line);border-radius:10px;padding:7px 12px;font:inherit;font-size:13px;color:var(--ink2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>معاينة عقل الشات</h1>
+  <div class="sub">محرك قواعد بدون نت وبدون موديل — دي معاينة لوحدها، مش التطبيق</div>
+  <div class="tabs">
+    <button id="tabChat" class="on">شات</button>
+    <button id="tabTest">اختبار</button>
+    <button id="tabModel">الموديل</button>
+  </div>
+
+  <div id="paneChat">
+    <div class="note">الأرقام اللي تحت دي بيانات عيّنة للعرض بس (دخل ٩٠٠٠، مصروف ~٦٥٠٠، فاضل ٢٣٠٠) — مش بيانات محمود الحقيقية.</div>
+    <div class="log" id="log"></div>
+    <div class="chips" id="chips"></div>
+    <div class="row">
+      <input id="in" placeholder="اكتب زي ما بتكتب في التطبيق…" autocomplete="off">
+      <button class="send" id="send">ابعت</button>
+    </div>
+    <div style="margin-top:10px"><button class="ghost" id="reset">ابدأ من الأول</button></div>
+  </div>
+
+  <div id="paneModel" style="display:none">
+    <div class="note">المصنّف بيقول الجملة طلبها إيه — الأرقام والبند والتاريخ لسه من القواعد. الأوزان <span id="msize">—</span>.</div>
+    <div class="card">
+      <div class="row"><input id="min" placeholder="اكتب جملة بالمصري…" autocomplete="off"><button class="send" id="mgo">جرّب</button></div>
+      <div class="chips" id="mchips"></div>
+      <div id="mout" style="font-size:13.5px">—</div>
+    </div>
+    <div class="card">
+      <div style="margin-bottom:6px;font-weight:600">المحجوز — مكتوب بإيد ومش داخل التدريب</div>
+      <div id="meval">—</div>
+      <table id="mper"></table>
+    </div>
+    <div class="card"><div style="margin-bottom:6px;font-weight:600">أكتر لبس</div><div id="mconf" style="font-size:12.5px">—</div></div>
+    <div class="card"><div style="margin-bottom:6px;font-weight:600">سرعة</div><div id="mspeed" style="font-size:12.5px">—</div></div>
+  </div>
+
+  <div id="paneTest" style="display:none">
+    <div class="card">
+      <div>إجمالي الجمل</div>
+      <div class="big" id="total">—</div>
+      <div class="sub" id="rate">بيتشغّل أول ما تفتح التاب</div>
+    </div>
+    <div class="card"><table id="suites"></table></div>
+    <div class="card" id="groups"></div>
+    <div class="card" id="flowsCard"><table id="flows"></table></div>
+    <div class="card"><div style="margin-bottom:6px">أول الفشل (لو فيه)</div><div id="fails" style="font-size:12.5px;color:var(--ink2)">—</div></div>
+  </div>
+</div>
+<script src="./chat-engine.js"></script>
+<script src="./corpus.js"></script>
+<script src="./model-weights.js"></script>
+<script src="./classifier.js"></script>
+<script src="./heldout.js"></script>
+<script>
+(function () {
+  var E = window.ChatEngine, C = window.ChatCorpus;
+  var state = E.newState(C.sampleData());
+  var log = document.getElementById('log');
+
+  function add(cls, text) {
+    var d = document.createElement('div');
+    d.className = 'm ' + cls;
+    d.textContent = text;
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    return d;
+  }
+  function say(text) {
+    add('u', text);
+    var r = E.answer(state, text, Date.now());
+    applyActions(r.actions);
+    add('b', r.reply);
+    if (r.actions && r.actions.length) {
+      var a = document.createElement('div');
+      a.className = 'act';
+      a.textContent = r.actions.map(function (x) {
+        return x.type + (x.amount ? ' ' + x.amount : '') + (x.catName ? ' · ' + x.catName : '');
+      }).join('  |  ');
+      log.appendChild(a);
+    }
+    if (r.pending) {
+      var p = document.createElement('div');
+      p.className = 'pend';
+      p.textContent = 'مستني منك: ' + ({ amount: 'مبلغ', category: 'بند', newcat: 'أيوه/لأ على بند جديد', party: 'اسم الطرف', cash_or_installments: 'كاش ولا أقساط', months: 'عدد الشهور', price: 'السعر', jameya_share: 'قيمة الجمعية', jameya_months: 'شهور الجمعية', bulk_total: 'إجمالي الحاجات', which_amount: 'أنهي مبلغ', goal: 'المبلغ الهدف' }[r.pending.kind] || r.pending.kind);
+      log.appendChild(p);
+    }
+    log.scrollTop = log.scrollHeight;
+  }
+  /* تطبيق اللي اتسجل على بيانات العيّنة عشان الأرقام تبقى متسقة */
+  function applyActions(actions) {
+    (actions || []).forEach(function (a) {
+      var d = state.data, cur = d.months[0];
+      if (a.type === 'add_tx') {
+        var amt = Number(a.amount) || 0;
+        if (a.kind === 'in') { cur.income += amt; }
+        else { cur.spent += amt; cur.cats[a.cat] = (cur.cats[a.cat] || 0) + amt; }
+      }
+      if (a.type === 'add_debt') { d.debts[a.kind === 'lend' ? 'owed' : 'owe'] = (d.debts[a.kind === 'lend' ? 'owed' : 'owe'] || 0) + (Number(a.amount) || 0); }
+    });
+  }
+  document.getElementById('send').onclick = function () {
+    var i = document.getElementById('in');
+    if (!i.value.trim()) return;
+    say(i.value.trim());
+    i.value = '';
+  };
+  document.getElementById('in').addEventListener('keydown', function (e) { if (e.key === 'Enter') document.getElementById('send').click(); });
+  document.getElementById('reset').onclick = function () {
+    state = E.newState(C.sampleData());
+    log.innerHTML = '';
+    add('sys', 'ابتدينا من الأول');
+  };
+  ['صرفت ٥٠ جنيه أكل النهاردة', 'اكلت كشري بـ٤٥', 'صرفت كام الشهر ده؟', 'عايز أشتري تليفون', 'عايز أدخل جمعية', 'صرفت على الأكل'].forEach(function (q) {
+    var b = document.createElement('button');
+    b.textContent = q;
+    b.onclick = function () { say(q); };
+    document.getElementById('chips').appendChild(b);
+  });
+
+  /* التابات */
+  document.getElementById('tabChat').onclick = function () { swap('chat'); };
+  document.getElementById('tabTest').onclick = function () { swap('test'); runTests(); };
+  document.getElementById('tabModel').onclick = function () { swap('model'); runModel(); };
+  function swap(which) {
+    ['chat', 'test', 'model'].forEach(function (k) {
+      document.getElementById('pane' + k.charAt(0).toUpperCase() + k.slice(1)).style.display = (k === which) ? '' : 'none';
+      var b = document.getElementById('tab' + k.charAt(0).toUpperCase() + k.slice(1));
+      b.className = (k === which) ? 'on' : '';
+    });
+  }
+
+  /* الاختبار */
+  var ran = false;
+  function runTests() {
+    if (ran) return; ran = true;
+    var data = C.sampleData();
+    var suites = [['مولّدة', C.generate()], ['مكتوبة بإيد (٢٠)', C.hand()], ['حالات صعبة', C.edge()]];
+    var all = 0, pass = 0, failLines = [], groups = {};
+    suites.forEach(function (pair) {
+      var name = pair[0], list = pair[1], p = 0;
+      list.forEach(function (c) {
+        var st = E.newState(data), cls = E.classifyIntent(c.text, st);
+        var okI = cls.intent === c.expect.intent;
+        var okA = c.expect.amount == null ? true : cls.slots.amount === c.expect.amount;
+        var okC = c.expect.cat == null ? true : (cls.slots.cat && cls.slots.cat.id === c.expect.cat);
+        if (okI && okA && okC) { p++; pass++; }
+        else {
+          var g = c.group || name;
+          groups[g] = groups[g] || { n: 0, f: 0 }; groups[g].n++; groups[g].f++;
+          if (failLines.length < 40) failLines.push(c.text + '  ←  ' + cls.intent + (cls.slots.amount != null ? ' / ' + cls.slots.amount : '') + (cls.slots.cat ? ' / ' + cls.slots.cat.id : '') + '   (المتوقع: ' + c.expect.intent + (c.expect.amount != null ? ' / ' + c.expect.amount : '') + (c.expect.cat ? ' / ' + c.expect.cat : '') + ')');
+        }
+        all++;
+      });
+      var tr = document.createElement('tr');
+      tr.innerHTML = '<td>' + name + '</td><td>' + p + ' / ' + list.length + '</td><td class="' + (p === list.length ? 'ok' : 'fail') + '">' + Math.round(p / list.length * 100) + '٪</td>';
+      document.getElementById('suites').appendChild(tr);
+    });
+    document.getElementById('total').textContent = all;
+    var rate = Math.round(pass / all * 100);
+    document.getElementById('rate').textContent = pass + ' نجحت من ' + all + ' — ' + rate + '٪';
+    document.getElementById('rate').className = rate >= 90 ? 'ok' : 'fail';
+
+    var rows = Object.keys(groups).sort().map(function (g) {
+      return '<tr><td>' + g + '</td><td>' + groups[g].n + '</td><td class="fail">' + groups[g].f + '</td></tr>';
+    }).join('');
+    document.getElementById('groups').innerHTML = '<div style="margin-bottom:6px">أكبر المجموعات اللي فيها فشل</div><table>' + (rows || '<tr><td class="ok">مفيش فشل</td></tr>') + '</table>';
+    document.getElementById('fails').innerHTML = failLines.length ? failLines.map(function (x) { return '<div style="margin-bottom:6px">' + x + '</div>'; }).join('') : '<span class="ok">مفيش ولا واحدة فشلت</span>';
+
+    /* اختبار المحادثات */
+    var convs = [
+      ['بند جديد', ['صرفت ١٢٠', 'على تشطيبات', 'أيوه'], 'عملت بند'],
+      ['سؤال معلّق بسيط', ['صرفت على الأكل', '٥٠'], 'سجلت 50'],
+      ['تخلي عن السؤال', ['صرفت على الأكل', 'صرفت كام الشهر ده'], 'صرفت الشهر ده'],
+      ['كاش', ['عايز أشتري تليفون', '٥٠ ألف', 'كاش'], 'شهر'],
+      ['أقساط', ['عايز أشتري لابتوب', '٣٠ ألف', 'أقساط', '١٢'], 'القسط'],
+      ['جمعية', ['عايز أدخل جمعية', '١٥٠٠', '١٠ شهور'], 'فاضلك الشهري'],
+      ['حاجات كتير', ['عايز أجيب حاجات كتير الشهر ده', '٤٠٠٠'], 'الفاضل'],
+      ['إلغاء', ['صرفت على الأكل', 'الغي'], 'سيبناها'],
+      ['سلام', ['عامل ايه'], 'الحمد لله'],
+      ['بره النطاق', ['مين رئيس مصر'], 'للفلوس بس']
+    ];
+    var ok = 0;
+    convs.forEach(function (c) {
+      var st = E.newState(data), last = '';
+      c[1].forEach(function (l) { last = E.answer(st, l, Date.now()).reply; });
+      var good = last.indexOf(c[2]) >= 0;
+      if (good) ok++;
+      var tr = document.createElement('tr');
+      tr.innerHTML = '<td>' + c[0] + '</td><td class="' + (good ? 'ok' : 'fail') + '">' + (good ? 'تمام' : 'لأ') + '</td><td style="font-size:11.5px;color:var(--ink3)">' + last.replace(/\n/g, ' ').slice(0, 60) + '</td>';
+      document.getElementById('flows').appendChild(tr);
+    });
+    document.getElementById('flowsCard').insertAdjacentHTML('afterbegin', '<div style="margin-bottom:6px">محادثات كاملة: ' + ok + ' / ' + convs.length + '</div>');
+  }
+  /* ============ تاب الموديل ============ */
+  var SAMPLE = C.sampleData();
+  var M = null;
+  try { M = MasareefClassifier.make(MasareefModel); E.setModel(M); } catch (e) { M = null; }
+  var NAMES = {
+    record_out: 'تسجيل مصروف', record_in: 'تسجيل دخل', query_total: 'صرفت كام', query_left: 'فاضل كام',
+    query_debt: 'الديون', compare: 'مقارنة بالشهر اللي فات', scenario_buy: 'ينفع أشتري',
+    scenario_save: 'تحويش/هدف', scenario_jameya: 'جمعية', scenario_cash_vs_inst: 'كاش ولا أقساط',
+    scenario_bulk: 'شهر مصاريفه كتير', record_borrow: 'استلفت', record_lend: 'سلفت حد',
+    edit: 'تعديل/مسح', cancel: 'إلغاء', smalltalk: 'كلام عادي', out_of_scope: 'بره النطاق'
+  };
+  function nm(k) { return NAMES[k] || k; }
+  function esc(x) { return String(x).replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]; }); }
+
+  if (M) document.getElementById('msize').textContent = (M.bytes / 1024).toFixed(0) + ' كيلوبايت (' + M.classes + ' صنف)';
+  else document.getElementById('msize').textContent = 'مش محمّلة';
+  if (M) add('sys', 'المصنّف محمّل — بيقود لو واثق ٦٥٪+');
+
+  function modelTry(text) {
+    var st = E.newState(SAMPLE);
+    var rules = E.rulesIntent(text, st);
+    var m = M ? M.classify(text) : null;
+    var merged = E.classifyIntent(text, E.newState(SAMPLE));
+    var ans = E.answer(E.newState(SAMPLE), text, Date.now());
+    var h = '';
+    if (m) {
+      h += '<div style="margin:8px 0 4px">المصنّف: <b>' + nm(m.intent) + '</b> — ثقة ' + Math.round(m.confidence * 100) + '٪</div>';
+      h += '<div style="display:flex;flex-direction:column;gap:3px;margin-bottom:10px">';
+      m.top.forEach(function (t) {
+        h += '<div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2)">' +
+             '<span style="width:96px">' + nm(t.intent) + '</span>' +
+             '<span style="flex:1;height:7px;background:#EEF1F2;border-radius:4px;overflow:hidden"><span style="display:block;height:100%;width:' + Math.round(t.p * 100) + '%;background:var(--green)"></span></span>' +
+             '<span style="width:34px;text-align:left;direction:ltr">' + Math.round(t.p * 100) + '%</span></div>';
+      });
+      h += '</div>';
+    }
+    h += '<div style="color:var(--ink2)">القواعد قالت: <b>' + nm(rules.intent) + '</b> · اللي اتنفّذ: <b>' + nm(merged.intent) + '</b>' +
+         (merged.model ? ' <span style="color:var(--green)">(الموديل)</span>' : ' <span style="color:var(--ink3)">(القواعد)</span>') + '</div>';
+    h += '<div style="margin-top:8px;padding:9px 11px;background:#F5F6F7;border-radius:10px">' + esc(ans.reply) + '</div>';
+    document.getElementById('mout').innerHTML = h;
+  }
+  function runModel() {
+    if (!M) { document.getElementById('meval').textContent = 'الأوزان مش محمّلة'; return; }
+    var MAP = { query_category: 'query_total' }, norm = function (x) { return MAP[x] || x; };
+    var n = 0, okM = 0, okR = 0, okMix = 0, per = {}, conf = {}, samples = [];
+    Object.keys(MasareefHeldout).forEach(function (lab) {
+      MasareefHeldout[lab].forEach(function (s) {
+        samples.push(s); n++;
+        var st = E.newState(SAMPLE);
+        var r = E.rulesIntent(s, st), m = M.classify(s), mix = E.classifyIntent(s, E.newState(SAMPLE));
+        per[lab] = per[lab] || { n: 0, m: 0, r: 0, x: 0 };
+        per[lab].n++;
+        if (m.intent === lab) { okM++; per[lab].m++; } else conf[lab + ' → ' + m.intent] = (conf[lab + ' → ' + m.intent] || 0) + 1;
+        if (norm(r.intent) === lab) { okR++; per[lab].r++; }
+        if (norm(mix.intent) === lab) { okMix++; per[lab].x++; }
+      });
+    });
+    document.getElementById('meval').innerHTML =
+      '<div class="big">' + Math.round(100 * okMix / n) + '٪</div>' +
+      '<div class="sub" style="margin:0">الموديل + القواعد · ' + okMix + ' من ' + n + '</div>' +
+      '<table style="margin-top:8px"><tr><td>المصنّف لوحده</td><td>' + Math.round(100 * okM / n) + '٪</td></tr>' +
+      '<tr><td>القواعد لوحدها</td><td>' + Math.round(100 * okR / n) + '٪</td></tr></table>';
+    var rows = Object.keys(per).sort().map(function (k) {
+      var v = per[k];
+      return '<tr><td>' + nm(k) + '</td><td>' + v.m + '/' + v.n + '</td><td>' + v.r + '/' + v.n + '</td><td class="' + (v.x === v.n ? 'ok' : 'fail') + '">' + v.x + '/' + v.n + '</td></tr>';
+    }).join('');
+    document.getElementById('mper').innerHTML = '<tr><th>النية</th><th>المصنّف</th><th>القواعد</th><th>مع بعض</th></tr>' + rows;
+    var cf = Object.keys(conf).sort(function (a, b) { return conf[b] - conf[a]; }).slice(0, 8);
+    document.getElementById('mconf').innerHTML = cf.length ? cf.map(function (k) {
+      return '<div>' + k.split(' → ').map(nm).join(' ← ') + ' <span style="color:var(--ink3)">(' + conf[k] + ')</span></div>';
+    }).join('') : '<span class="ok">مفيش لبس</span>';
+    var t0 = performance.now(), REPS = 30;
+    for (var i = 0; i < REPS; i++) for (var j = 0; j < samples.length; j++) M.classify(samples[j]);
+    var ms = (performance.now() - t0) / (REPS * samples.length);
+    document.getElementById('mspeed').textContent = ms.toFixed(3) + ' مللي ثانية للجملة (متقاس على الجهاز ده، ' + (REPS * samples.length) + ' مرة)';
+  }
+  document.getElementById('mgo').onclick = function () {
+    var i = document.getElementById('min');
+    if (!i.value.trim()) return;
+    modelTry(i.value.trim());
+  };
+  document.getElementById('min').addEventListener('keydown', function (e) { if (e.key === 'Enter') document.getElementById('mgo').click(); });
+  ['ينفع أشتري لابتوب بـ٢٥ ألف؟', 'مين عليه فلوس ليا', 'كاش أحسن ولا قسط للتليفون', 'دخل الحساب ٤٠٠٠', 'شكرا يا صاحبي', 'عايز أعرف أذاكر إزاي'].forEach(function (q) {
+    var b = document.createElement('button');
+    b.textContent = q;
+    b.onclick = function () { document.getElementById('min').value = q; modelTry(q); };
+    document.getElementById('mchips').appendChild(b);
+  });
+
+  add('sys', 'معاينة — البيانات عيّنة');
+})();
+</script>
+</body>
+</html>
