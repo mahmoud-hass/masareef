@@ -44,6 +44,7 @@
   <div class="tabs">
     <button id="tabChat" class="on">شات</button>
     <button id="tabTest">اختبار</button>
+    <button id="tabModel">الموديل</button>
   </div>
 
   <div id="paneChat">
@@ -55,6 +56,22 @@
       <button class="send" id="send">ابعت</button>
     </div>
     <div style="margin-top:10px"><button class="ghost" id="reset">ابدأ من الأول</button></div>
+  </div>
+
+  <div id="paneModel" style="display:none">
+    <div class="note">المصنّف بيقول الجملة طلبها إيه — الأرقام والبند والتاريخ لسه من القواعد. الأوزان <span id="msize">—</span>.</div>
+    <div class="card">
+      <div class="row"><input id="min" placeholder="اكتب جملة بالمصري…" autocomplete="off"><button class="send" id="mgo">جرّب</button></div>
+      <div class="chips" id="mchips"></div>
+      <div id="mout" style="font-size:13.5px">—</div>
+    </div>
+    <div class="card">
+      <div style="margin-bottom:6px;font-weight:600">المحجوز — مكتوب بإيد ومش داخل التدريب</div>
+      <div id="meval">—</div>
+      <table id="mper"></table>
+    </div>
+    <div class="card"><div style="margin-bottom:6px;font-weight:600">أكتر لبس</div><div id="mconf" style="font-size:12.5px">—</div></div>
+    <div class="card"><div style="margin-bottom:6px;font-weight:600">سرعة</div><div id="mspeed" style="font-size:12.5px">—</div></div>
   </div>
 
   <div id="paneTest" style="display:none">
@@ -69,8 +86,11 @@
     <div class="card"><div style="margin-bottom:6px">أول الفشل (لو فيه)</div><div id="fails" style="font-size:12.5px;color:var(--ink2)">—</div></div>
   </div>
 </div>
-<script src="../chat-engine.js"></script>
+<script src="./chat-engine.js"></script>
 <script src="./corpus.js"></script>
+<script src="./model-weights.js"></script>
+<script src="./classifier.js"></script>
+<script src="./heldout.js"></script>
 <script>
 (function () {
   var E = window.ChatEngine, C = window.ChatCorpus;
@@ -138,13 +158,15 @@
   });
 
   /* التابات */
-  document.getElementById('tabChat').onclick = function () { swap(true); };
-  document.getElementById('tabTest').onclick = function () { swap(false); runTests(); };
-  function swap(chat) {
-    document.getElementById('paneChat').style.display = chat ? '' : 'none';
-    document.getElementById('paneTest').style.display = chat ? 'none' : '';
-    document.getElementById('tabChat').className = chat ? 'on' : '';
-    document.getElementById('tabTest').className = chat ? '' : 'on';
+  document.getElementById('tabChat').onclick = function () { swap('chat'); };
+  document.getElementById('tabTest').onclick = function () { swap('test'); runTests(); };
+  document.getElementById('tabModel').onclick = function () { swap('model'); runModel(); };
+  function swap(which) {
+    ['chat', 'test', 'model'].forEach(function (k) {
+      document.getElementById('pane' + k.charAt(0).toUpperCase() + k.slice(1)).style.display = (k === which) ? '' : 'none';
+      var b = document.getElementById('tab' + k.charAt(0).toUpperCase() + k.slice(1));
+      b.className = (k === which) ? 'on' : '';
+    });
   }
 
   /* الاختبار */
@@ -209,6 +231,94 @@
     });
     document.getElementById('flowsCard').insertAdjacentHTML('afterbegin', '<div style="margin-bottom:6px">محادثات كاملة: ' + ok + ' / ' + convs.length + '</div>');
   }
+  /* ============ تاب الموديل ============ */
+  var M = null;
+  try { M = MasareefClassifier.make(MasareefModel); E.setModel(M); } catch (e) { M = null; }
+  var NAMES = {
+    record_out: 'تسجيل مصروف', record_in: 'تسجيل دخل', query_total: 'صرفت كام', query_left: 'فاضل كام',
+    query_debt: 'الديون', compare: 'مقارنة بالشهر اللي فات', scenario_buy: 'ينفع أشتري',
+    scenario_save: 'تحويش/هدف', scenario_jameya: 'جمعية', scenario_cash_vs_inst: 'كاش ولا أقساط',
+    scenario_bulk: 'شهر مصاريفه كتير', record_borrow: 'استلفت', record_lend: 'سلفت حد',
+    edit: 'تعديل/مسح', cancel: 'إلغاء', smalltalk: 'كلام عادي', out_of_scope: 'بره النطاق'
+  };
+  function nm(k) { return NAMES[k] || k; }
+  function esc(x) { return String(x).replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]; }); }
+
+  if (M) document.getElementById('msize').textContent = (M.bytes / 1024).toFixed(0) + ' كيلوبايت (' + M.classes + ' صنف)';
+  else document.getElementById('msize').textContent = 'مش محمّلة';
+  if (M) add('sys', 'المصنّف محمّل — بيقود لو واثق ٦٥٪+');
+
+  function modelTry(text) {
+    var st = E.newState(data);
+    var rules = E.rulesIntent(text, st);
+    var m = M ? M.classify(text) : null;
+    var merged = E.classifyIntent(text, E.newState(data));
+    var ans = E.answer(E.newState(data), text, Date.now());
+    var h = '';
+    if (m) {
+      h += '<div style="margin:8px 0 4px">المصنّف: <b>' + nm(m.intent) + '</b> — ثقة ' + Math.round(m.confidence * 100) + '٪</div>';
+      h += '<div style="display:flex;flex-direction:column;gap:3px;margin-bottom:10px">';
+      m.top.forEach(function (t) {
+        h += '<div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2)">' +
+             '<span style="width:96px">' + nm(t.intent) + '</span>' +
+             '<span style="flex:1;height:7px;background:#EEF1F2;border-radius:4px;overflow:hidden"><span style="display:block;height:100%;width:' + Math.round(t.p * 100) + '%;background:var(--green)"></span></span>' +
+             '<span style="width:34px;text-align:left;direction:ltr">' + Math.round(t.p * 100) + '%</span></div>';
+      });
+      h += '</div>';
+    }
+    h += '<div style="color:var(--ink2)">القواعد قالت: <b>' + nm(rules.intent) + '</b> · اللي اتنفّذ: <b>' + nm(merged.intent) + '</b>' +
+         (merged.model ? ' <span style="color:var(--green)">(الموديل)</span>' : ' <span style="color:var(--ink3)">(القواعد)</span>') + '</div>';
+    h += '<div style="margin-top:8px;padding:9px 11px;background:#F5F6F7;border-radius:10px">' + esc(ans.reply) + '</div>';
+    document.getElementById('mout').innerHTML = h;
+  }
+  function runModel() {
+    if (!M) { document.getElementById('meval').textContent = 'الأوزان مش محمّلة'; return; }
+    var MAP = { query_category: 'query_total' }, norm = function (x) { return MAP[x] || x; };
+    var n = 0, okM = 0, okR = 0, okMix = 0, per = {}, conf = {}, samples = [];
+    Object.keys(MasareefHeldout).forEach(function (lab) {
+      MasareefHeldout[lab].forEach(function (s) {
+        samples.push(s); n++;
+        var st = E.newState(data);
+        var r = E.rulesIntent(s, st), m = M.classify(s), mix = E.classifyIntent(s, E.newState(data));
+        per[lab] = per[lab] || { n: 0, m: 0, r: 0, x: 0 };
+        per[lab].n++;
+        if (m.intent === lab) { okM++; per[lab].m++; } else conf[lab + ' → ' + m.intent] = (conf[lab + ' → ' + m.intent] || 0) + 1;
+        if (norm(r.intent) === lab) { okR++; per[lab].r++; }
+        if (norm(mix.intent) === lab) { okMix++; per[lab].x++; }
+      });
+    });
+    document.getElementById('meval').innerHTML =
+      '<div class="big">' + Math.round(100 * okMix / n) + '٪</div>' +
+      '<div class="sub" style="margin:0">الموديل + القواعد · ' + okMix + ' من ' + n + '</div>' +
+      '<table style="margin-top:8px"><tr><td>المصنّف لوحده</td><td>' + Math.round(100 * okM / n) + '٪</td></tr>' +
+      '<tr><td>القواعد لوحدها</td><td>' + Math.round(100 * okR / n) + '٪</td></tr></table>';
+    var rows = Object.keys(per).sort().map(function (k) {
+      var v = per[k];
+      return '<tr><td>' + nm(k) + '</td><td>' + v.m + '/' + v.n + '</td><td>' + v.r + '/' + v.n + '</td><td class="' + (v.x === v.n ? 'ok' : 'fail') + '">' + v.x + '/' + v.n + '</td></tr>';
+    }).join('');
+    document.getElementById('mper').innerHTML = '<tr><th>النية</th><th>المصنّف</th><th>القواعد</th><th>مع بعض</th></tr>' + rows;
+    var cf = Object.keys(conf).sort(function (a, b) { return conf[b] - conf[a]; }).slice(0, 8);
+    document.getElementById('mconf').innerHTML = cf.length ? cf.map(function (k) {
+      return '<div>' + k.split(' → ').map(nm).join(' ← ') + ' <span style="color:var(--ink3)">(' + conf[k] + ')</span></div>';
+    }).join('') : '<span class="ok">مفيش لبس</span>';
+    var t0 = performance.now(), REPS = 30;
+    for (var i = 0; i < REPS; i++) for (var j = 0; j < samples.length; j++) M.classify(samples[j]);
+    var ms = (performance.now() - t0) / (REPS * samples.length);
+    document.getElementById('mspeed').textContent = ms.toFixed(3) + ' مللي ثانية للجملة (متقاس على الجهاز ده، ' + (REPS * samples.length) + ' مرة)';
+  }
+  document.getElementById('mgo').onclick = function () {
+    var i = document.getElementById('min');
+    if (!i.value.trim()) return;
+    modelTry(i.value.trim());
+  };
+  document.getElementById('min').addEventListener('keydown', function (e) { if (e.key === 'Enter') document.getElementById('mgo').click(); });
+  ['ينفع أشتري لابتوب بـ٢٥ ألف؟', 'مين عليه فلوس ليا', 'كاش أحسن ولا قسط للتليفون', 'دخل الحساب ٤٠٠٠', 'شكرا يا صاحبي', 'عايز أعرف أذاكر إزاي'].forEach(function (q) {
+    var b = document.createElement('button');
+    b.textContent = q;
+    b.onclick = function () { document.getElementById('min').value = q; modelTry(q); };
+    document.getElementById('mchips').appendChild(b);
+  });
+
   add('sys', 'معاينة — البيانات عيّنة');
 })();
 </script>
