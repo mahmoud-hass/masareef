@@ -70,6 +70,7 @@ h1,h2,h3,p{margin:0}
 .tx-main{flex:1;min-width:0}
 .tx-name{font-size:17px;font-weight:800;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tx-sub{font-size:13.5px;color:var(--ink-3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tx-sub.wrap{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.8}
 .tx-amt{font-size:19px;font-weight:800;letter-spacing:-.4px;white-space:nowrap}
 .rep-row .r-val, .total-card .amt .v, .hero-amount .v{font-feature-settings:'tnum'}
 .tx-amt.out{color:var(--red)}
@@ -307,6 +308,14 @@ h1,h2,h3,p{margin:0}
 .entry-cat{flex:1;height:42px;border:0;border-radius:12px;background:#F4F4F6;padding:0 10px;font-size:15px;font-weight:700}
 .entry-actions{display:flex;gap:8px;margin-top:2px}
 .msg.typing{color:var(--ink-3);font-size:14px}
+.soft-line{margin:14px 2px;font-size:13.5px;color:var(--ink-3);font-weight:700}
+.rp{margin-top:8px;font-size:12.5px;color:var(--ink-2);line-height:1.75;background:#F7F7F9;border-radius:14px;padding:10px 12px;font-weight:600}
+.tx-ico.saved{background:var(--green-soft);color:var(--green)}
+.saved-amt{color:var(--green);font-weight:800;font-size:15px;direction:ltr;text-align:left;flex:0 0 auto}
+.rowchev{color:var(--ink-3);flex:0 0 auto;display:flex;align-items:center}
+.ro{font-size:15px;font-weight:700;color:var(--ink);padding:6px 0}
+.fgroup{font-size:13px;font-weight:800;color:var(--ink-2);padding:10px 4px 4px}
+.sec-head .sub{font-size:12.5px;color:var(--ink-3);font-weight:700}
 .msg-raw{align-self:flex-start;max-width:92%;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.5;color:var(--ink-3);direction:ltr;text-align:left;padding:4px 8px;background:#F4F4F6;border-radius:10px;word-break:break-all}
 `;
 'use strict';
@@ -325,6 +334,14 @@ function fmt(n) {
   return v.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 function money(n) { return fmt(n) + ' جنيه'; }
+/* العد بالعربي: ١ / ٢ / ٣-١٠ جمع / ١١+ مفرد */
+function pl(n, one, two, few, many) {
+  n = Number(n) || 0;
+  if (n === 1) return one;
+  if (n === 2) return two;
+  if (n >= 3 && n <= 10) return n + ' ' + few;
+  return n + ' ' + many;
+}
 /* الشات بقى محلي بالكامل: مفيش مفتاح ولا شبكة ولا موديل. */
 
 /* عرض الأرقام الكبيرة: مخفي أول ما التطبيق يفتح، وبيفضل ظاهر للجلسة بس (مش محفوظ) */
@@ -339,8 +356,8 @@ function monthLabel(ym) { const [y, m] = ym.split('-').map(Number); return MONTH
 function dayLabel(s) {
   const today = new Date(), d = parseYmd(s);
   const diff = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - d) / 86400000);
-  if (diff === 0) return 'اليوم';
-  if (diff === 1) return 'أمس';
+  if (diff === 0) return 'النهاردة';
+  if (diff === 1) return 'امبارح';
   if (diff === 2) return 'أول امبارح';
   return d.getDate() + ' ' + MONTHS[d.getMonth()];
 }
@@ -497,8 +514,8 @@ function debtSum(ym) { return sum(txOfMonth(ym).filter(isDebtPay)); }
 /* ============ state ============ */
 const KEY = 'masareef.v1';          // نفس المفتاح القديم: بياناته اللي على تليفونه بتتقري زي ما هي          // نفس المفتاح القديم: بياناته اللي على تليفونه بتتقري زي ما هي
 const SCHEMA = 3;
-const BUILD = 'مصاريفي · نسخة 3 · 29 ديسمبر 2026';
-const blank = () => ({ v: SCHEMA, settings: { budget: 0 }, tx: [], debts: [], bills: [], chat: [], ctx: null, meta: { cloudAt: 0, cloudErr: '' } });
+const BUILD = 'مصاريفي · نسخة 4 · 30 ديسمبر 2026';
+const blank = () => ({ v: SCHEMA, settings: { budget: 0 }, tx: [], debts: [], bills: [], chat: [], ctx: null, saidNo: [], forgot: [], chatCtx: null, meta: { cloudAt: 0, cloudErr: '' } });
 const STORE = makeStore(OPTS.storage);
 function makeStore(ad) {
   if (!ad.chunked) return {
@@ -560,6 +577,7 @@ const idbDel = k => idbDo('readwrite', st => st.delete(k));
 const idbKeys = () => idbDo('readonly', st => st.getAllKeys());
 
 function mirror(raw) {
+  if (OPTS && OPTS.fresh) return;
   const day = ymd(new Date());
   idbPut('current', raw);
   idbPut('snap:' + day, raw);
@@ -624,6 +642,24 @@ function migrate(d) {
     snooze: /^\d{4}-\d{2}-\d{2}$/.test(String(x.snooze || '')) ? String(x.snooze) : ''
   }));
   out.chat = Array.isArray(d && d.chat) ? d.chat.filter(m => m && typeof m.t === 'string').slice(-60) : [];
+  out.saidNo = (Array.isArray(d && d.saidNo) ? d.saidNo : []).filter(x => x && x.name).map(x => ({
+    id: String(x.id || uid()),
+    name: String(x.name).slice(0, 40),
+    amount: Number(x.amount) || 0,
+    reason: String(x.reason || '').slice(0, 140),
+    d: /^\d{4}-\d{2}-\d{2}$/.test(String(x.d || '')) ? String(x.d).slice(0, 10) : ymd(new Date()),
+    ts: Number(x.ts) || Date.now()
+  }));
+  out.forgot = (Array.isArray(d && d.forgot) ? d.forgot : []).filter(x => x && x.name).map(x => ({
+    id: String(x.id || uid()),
+    kind: x.kind === 'owe' ? 'owe' : 'owed',
+    name: String(x.name).slice(0, 40),
+    amount: Number(x.amount) || 0,
+    d: /^\d{4}-\d{2}-\d{2}$/.test(String(x.d || '')) ? String(x.d).slice(0, 10) : ymd(new Date()),
+    note: String(x.note || '').slice(0, 60),
+    ts: Number(x.ts) || Date.now()
+  }));
+  out.chatCtx = (d && d.chatCtx && typeof d.chatCtx === 'object') ? d.chatCtx : null;
   out.ctx = (d && d.ctx && typeof d.ctx === 'object') ? { intent: d.ctx.intent || null, cat: d.ctx.cat || null, scope: d.ctx.scope || null, amount: d.ctx.amount == null ? null : d.ctx.amount } : null;
   out.meta = Object.assign({ cloudAt: 0, cloudErr: '' }, (d && d.meta) || {});
   out.v = SCHEMA;
@@ -807,7 +843,7 @@ function dueLine(it) {
   const nm = it.name, amt = it.amount > 0 ? ' — ' + fmt(it.amount) + ' جنيه' : '';
   if (it.late <= 0) return (it.kind === 'debt' ? 'خلي بالك النهارده عندك قسط ' : 'خلي بالك النهارده عندك ') + nm + amt;
   if (it.late === 1) return 'فاتك امبارح ' + nm + amt;
-  return 'فاتك ' + nm + ' بـ' + it.late + ' يوم' + amt;
+  return 'فاتك ' + nm + ' بـ' + pl(it.late, 'يوم', 'يومين', 'أيام', 'يوم') + amt;
 }
 function payBillNow(id) {
   const b = (S.bills || []).filter(x => x.id === id)[0];
@@ -914,7 +950,9 @@ function verdictOf(amount) {
   return { k: 'ok', t: 'ينفع', d: 'يفضل معاك ' + fmt(after) + ' جنيه — يعني ' + fmt(perDayAfter) + ' في اليوم لآخر الشهر.' };
 }
 function verdictHTML(v) {
-  return `<div class="verdict ${v.k}"><b>${v.t}</b><span>${esc(v.d)}</span></div>`;
+  if (!v) return '';
+  const t = v.k === 'ok' ? 'ينفع' : 'مش هينفع';
+  return `<div class="verdict ${v.k}"><b>${t}</b><span>${esc((v.name ? v.name + ' — ' : '') + (v.reason || ''))}</span></div>`;
 }
 function homeAsk(text) {
   const q = String(text || '').trim();
@@ -925,31 +963,150 @@ function homeAsk(text) {
   let r = null, intent = '';
   try { const c = E.classifyIntent(q, st); intent = (c && c.intent) || ''; } catch (e) {}
   try { r = E.answer(st, q, Date.now()); } catch (e) { r = { reply: 'مش قادر أفهمها دلوقتي. جرّب صيغة تانية.', actions: [] }; }
+  try { chatSaveCtx(); } catch (e) {}
   try { chatApply(r.actions || []); } catch (e) {}
-  let amt = 0;
-  try { const a = E.parseAmount(q); if (a && a.ok) amt = a.value; } catch (e) {}
-  const advisor = /^scenario_/.test(intent) || intent === 'query_left' || intent === 'query_total';
-  const v = advisor ? verdictOf(amt) : null;
-  let body = String(r.reply || '');
-  if (v && v.k === 'bad' && amt > 0) {
-    /* مش منطقي نسأل «كاش ولا أقساط» على حاجة قلنا مش هينفع — نقول محتاج إيه */
-    const m = monthLeft(), days = Math.max(1, m.daysLeft);
-    const gap = r2(amt - Math.max(0, m.left));
-    const st = ENGINE.month(ymd(new Date()).slice(0, 7));
-    const surplus = Math.max(0, r2((Number(st.income) || 0) - (Number(st.spent) || 0)));
-    let how;
-    if (surplus > 0) {
-      const months = Math.max(1, Math.ceil(gap / surplus));
-      const mw = months === 1 ? 'شهر' : (months === 2 ? 'شهرين' : (months <= 10 ? months + ' شهور' : months + ' شهر'));
-      how = 'عشان تجيبه محتاج ' + fmt(gap) + ' زيادة — يعني ' + mw + ' لو حطيت ' + fmt(Math.round(surplus)) + ' في الشهر.';
-    } else {
-      how = 'عشان تجيبه محتاج ' + fmt(gap) + ' زيادة، ومفيش فاضل في الشهر دلوقتي.';
-    }
-    body = how + '\nتحب نشوف أكبر بند نقلله؟';
-  }
-  ASK_OUT = `<div class="ask-a">${esc(body).replace(/\n/g, '<br>')}</div>` + (v ? verdictHTML(v) : '');
+  /* الحكم والكلام من نفس الحساب اللي جوه المحرك — مش حساب تاني هنا */
+  const v = (r && r.verdict) ? r.verdict : null;
+  const body = String(r.reply || '');
+  ASK_OUT = `<div class="ask-a">${esc(body).replace(/\n/g, '<br>')}</div>`
+    + (v ? verdictHTML(v) : '')
+    + (v && v.amount > 0 && body.indexOf('السعر الحقيقي') < 0 ? realPriceHTML(v.amount) : '');
   render();
   const box = ROOT.getElementById ? ROOT.getElementById('askOut') : null;
+}
+
+/* ============ «قلت لها لأ»: كل رفض بيتسجل لوحده ============ */
+function saidNoList() {
+  const all = Array.isArray(S.saidNo) ? S.saidNo : [];
+  return all.slice().sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
+function saidNoBlock() {
+  const ym = ymd(new Date()).slice(0, 7);
+  const list = saidNoList().filter(x => ymOf(x.d) === ym);
+  if (!list.length) return `<div class="soft-line">«قلت لها لأ» — لسه مفيش حاجة رفضتها الشهر ده.</div>`;
+  const total = list.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  return `<div class="sec-head"><h2>قلت لها لأ</h2><span class="sub">${pl(list.length, 'حاجة واحدة', 'حاجتين', 'حاجات', 'حاجة')} · ${fmt(total)} جنيه فضلت في جيبك</span></div>
+  <div class="card list">
+    ${list.map(x => `<div class="tx" data-act="saidNo" data-id="${esc(x.id)}">
+      <div class="tx-main"><div class="tx-name">${esc(x.name)}</div><div class="tx-sub wrap">${esc(x.reason || 'رفضتها')} · ${dayLabel(x.d)}</div></div>
+      <div class="saved-amt"><span class="num">${fmt(x.amount)}</span></div>
+      <span class="rowchev">${I.chev}</span>
+    </div>`).join('')}
+  </div>`;
+}
+
+/* ============ «السعر الحقيقي»: المبلغ بمقياس حياته هو ============ */
+function realPriceHTML(amount) {
+  const E = ChatE();
+  if (!E || !E.realPrice) return '';
+  let s = '';
+  try { s = E.realPrice(chatData(), amount) || ''; } catch (e) { s = ''; }
+  return s ? `<div class="rp">${esc(s)}</div>` : '';
+}
+
+/* ============ «الفلوس المنسية»: ليك وعليك ============ */
+function daysAgoWord(n) {
+  n = Number(n) || 0;
+  if (n <= 0) return 'النهاردة';
+  if (n === 1) return 'امبارح';
+  if (n === 2) return 'يومين';
+  if (n <= 10) return n + ' أيام';
+  return n + ' يوم';
+}
+function forgotItems() {
+  const today = ymd(new Date());
+  const manual = (Array.isArray(S.forgot) ? S.forgot : []).map(x => ({
+    id: x.id, kind: x.kind === 'owe' ? 'owe' : 'owed', name: x.name,
+    amount: Number(x.amount) || 0, d: x.d, note: x.note || '', auto: false
+  }));
+  const auto = [];
+  (S.debts || []).forEach(d => {
+    const total = Number(d.total) || 0, rem = debtRem(d);
+    if (total > 0 && rem <= 0 && (d.pays || []).length) {
+      auto.push({
+        id: 'auto:debt:' + d.id, kind: d.k === 'owed' ? 'owed' : 'owe',
+        name: 'قسط خلص: ' + d.name, amount: total, d: debtLastPay(d) || today,
+        note: 'اتسدد بالكامل', auto: true
+      });
+    }
+    if (d.k === 'owed' && rem > 0 && d.start && dayDiff(today, d.start) > 30) {
+      auto.push({
+        id: 'auto:lent:' + d.id, kind: 'owed', name: 'سلفة لـ' + d.name,
+        amount: rem, d: d.start, note: 'لسه مرجعتش', auto: true
+      });
+    }
+  });
+  return manual.concat(auto);
+}
+function forgotBlock() {
+  const items = forgotItems();
+  const head = `<div class="sec-head"><h2>الفلوس المنسية</h2><button class="link" data-act="forgotNew">ضيف</button></div>`;
+  if (!items.length) return head + `<div class="soft-line">مفيش فلوس معلّقة — ليك ولا عليك.</div>`;
+  const today = ymd(new Date());
+  const owed = items.filter(x => x.kind === 'owed'), owe = items.filter(x => x.kind === 'owe');
+  const tOwed = owed.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  const tOwe = owe.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  const row = x => {
+    const age = Math.max(0, dayDiff(today, x.d));
+    return `<div class="tx">
+      <div class="tx-ico">${I.hand}</div>
+      <div class="tx-main"><div class="tx-name">${esc(x.name)}</div>
+        <div class="tx-sub wrap">${x.note ? esc(x.note) : ''}${age > 30 ? (x.note ? '<br>' : '') + '<b class="tag red">عدّى عليه ' + pl(age, 'يوم', 'يومين', 'أيام', 'يوم') + '</b>' : (x.note ? ' · ' : '') + daysAgoWord(age)}</div></div>
+      <div class="tx-amt ${x.kind === 'owed' ? 'saved-amt' : 'out'}"><span class="num">${fmt(x.amount)}</span></div>
+      ${x.auto ? '' : `<button class="mini" data-act="forgotDel" data-id="${esc(x.id)}">${I.trash}</button>`}
+    </div>`;
+  };
+  return head + `<div class="card list">
+    ${owed.length ? `<div class="fgroup">ليك <b class="num">${fmt(tOwed)}</b></div>` + owed.map(row).join('') : ''}
+    ${owe.length ? `<div class="fgroup">عليك <b class="num">${fmt(tOwe)}</b></div>` + owe.map(row).join('') : ''}
+  </div>`;
+}
+function openSaidNo(id) {
+  const x = saidNoList().filter(y => y.id === id)[0];
+  if (!x) return;
+  openSheet(`
+    <div class="sheet-head"><button class="x" data-act="closeSheet">${I.back}</button><h3>قلت لها لأ</h3><div class="sp"></div></div>
+    <div class="form">
+      <div class="f-row"><label>الحاجة</label><div class="ro">${esc(x.name)}</div></div>
+      <div class="f-row two">
+        <div><label>المبلغ (جنيه)</label><div class="ro num">${fmt(x.amount)}</div></div>
+        <div><label>التاريخ</label><div class="ro">${dayLabel(x.d)}</div></div>
+      </div>
+      <div class="f-row"><label>سبب الرفض</label><div class="ro">${esc(x.reason || 'مفيش سبب مسجل')}</div></div>
+      <button class="mini" style="width:100%;margin-top:10px;color:var(--red)" data-act="saidNoDel" data-id="${esc(x.id)}">امسحها من القايمة</button>
+    </div>`);
+}
+function openForgotForm() {
+  openSheet(`
+    <div class="sheet-head"><button class="x" data-act="closeSheet">${I.back}</button><h3>فلوس منسية</h3><div class="sp"></div></div>
+    <div class="form">
+      <div class="f-row"><label>الحاجة</label><input id="fgName" placeholder="مثال: مرتجع قميص" maxlength="40"></div>
+      <div class="f-row two">
+        <div><label>المبلغ (جنيه)</label><input id="fgAmount" type="number" inputmode="decimal" placeholder="0"></div>
+        <div><label>التاريخ</label><input id="fgDate" type="date" value="${ymd(new Date())}"></div>
+      </div>
+      <div class="f-row"><label>الاتجاه</label><select id="fgKind">
+        <option value="owed">ليك — حد مديون لك</option>
+        <option value="owe">عليك — انت مديون</option>
+      </select></div>
+      <div class="f-row"><label>ملاحظة (اختياري)</label><input id="fgNote" placeholder="مثال: لسه مستني" maxlength="60"></div>
+      <button class="cta" data-act="forgotSave">حفظ</button>
+      <div class="hint">الأقساط اللي خلصت والسلف القديمة بتظهر هنا لوحدها من بياناتك.</div>
+    </div>`);
+}
+function saveForgot() {
+  const name = ((($('#fgName') || {}).value) || '').trim();
+  const amount = Number((($('#fgAmount') || {}).value) || 0);
+  const d = (($('#fgDate') || {}).value) || ymd(new Date());
+  const kind = (($('#fgKind') || {}).value) === 'owe' ? 'owe' : 'owed';
+  const note = ((($('#fgNote') || {}).value) || '').trim();
+  if (!name) { toast('اكتب اسم الحاجة'); return; }
+  if (!(amount > 0)) { toast('اكتب المبلغ'); return; }
+  S.forgot = (Array.isArray(S.forgot) ? S.forgot : []).concat([{
+    id: uid(), kind: kind, name: name.slice(0, 40), amount: r2(amount),
+    d: d, note: note.slice(0, 60), ts: Date.now()
+  }]);
+  save(); closeSheet(); render(); toast('اتضافت');
 }
 
 function todayStrip() {
@@ -986,7 +1143,7 @@ function viewHome() {
          <div class="rest ${rest < 0 ? 'neg' : ''}">${rest < 0 ? 'عديت بـ ' + bigNum(-rest) : 'متبقي ' + bigNum(rest)} جنيه</div>
          <div class="pct"><span class="num">${pct}%</span> من الميزانية</div>
        </div>
-       ${rest > 0 ? `<div class="small" style="margin-top:10px;text-align:center">يعني <b style="color:var(--green)">${bigNum(Math.round(perDay))} جنيه</b> في اليوم لآخر الشهر (فاضل ${daysLeft} يوم)</div>` : ''}`
+       ${rest > 0 ? `<div class="small" style="margin-top:10px;text-align:center">يعني <b style="color:var(--green)">${bigNum(Math.round(perDay))} جنيه</b> في اليوم لآخر الشهر (فاضل ${pl(daysLeft, 'يوم', 'يومين', 'أيام', 'يوم')})</div>` : ''}`
     : `<div class="hero-top">
          <div class="hero-label">صرفت في ${MONTHS[now.getMonth()]}</div>
          <button class="pill" data-act="settings" style="background:var(--green-soft);color:var(--green);font-weight:700">حدد الميزانية</button>
@@ -1017,6 +1174,8 @@ function viewHome() {
   </div>
   ${todayStrip()}
   ${dueCard()}
+  ${saidNoBlock()}
+  ${forgotBlock()}
   <details class="mfold">
     <summary>ميزانية ${MONTHS[now.getMonth()]}: صرفت ${fmt(spent)}${budget > 0 ? ' من ' + fmt(budget) : ''}${budget > 0 && rest > 0 ? ' · فاضل ' + fmt(rest) : ''}</summary>
     <div class="card hero">${hero}</div>
@@ -1694,7 +1853,7 @@ function buyCalc(amount, targetDate) {
 function debtPlanText(plan) {
   if (!plan.rows.length) return 'مفيش ديون عليّا مسجلة. تمام كده.';
   const f = plan.rows[0];
-  let s = 'ابدأ بـ' + f.d.name + ' — ' + (f.m != null ? 'أصغر دين وتخلص منه في ' + f.m + ' شهر' : 'حدد القسط بتاعه الأول عشان أعرف أحسب') + '.';
+  let s = 'ابدأ بـ' + f.d.name + ' — ' + (f.m != null ? 'أصغر دين وتخلص منه في ' + pl(f.m, 'شهر', 'شهرين', 'شهور', 'شهر') : 'حدد القسط بتاعه الأول عشان أعرف أحسب') + '.';
   if (plan.rows.length > 1) s += ' وبعدها ' + plan.rows[1].d.name + (plan.rows.length > 2 ? '، وبعدهم الباقي' : '') + '.';
   s += ' كل الديون تخلص في ' + plan.months + ' شهر — يعني حوالي ' + plan.endLabel + '.';
   return s;
@@ -1731,7 +1890,7 @@ function viewReports() {
         <div style="font-size:20px;font-weight:800;margin-top:4px"><span class="num">${fmt(st.isCurrent ? st.projection : br.total)}</span></div>
       </div>
     </div>
-    ${budget > 0 && st.isCurrent ? `<div class="small" style="margin-top:12px">فاضل <b>${st.daysLeft} يوم</b> · ${br.total > budget
+    ${budget > 0 && st.isCurrent ? `<div class="small" style="margin-top:12px">فاضل <b>${pl(st.daysLeft, 'يوم', 'يومين', 'أيام', 'يوم')}</b> · ${br.total > budget
       ? `<b style="color:var(--red)">عديت الميزانية بـ${fmt(br.total - budget)}</b>`
       : `<b style="color:var(--green)">${fmt(Math.round((budget - br.total) / st.daysLeft))} في اليوم</b> لآخر الشهر`}${inc > 0 ? ` · دخل الشهر ${fmt(inc)}` : ''}</div>` : (inc > 0 ? `<div class="small" style="margin-top:12px">دخل الشهر ${fmt(inc)}</div>` : '')}
   </div>`;
@@ -1751,7 +1910,7 @@ function viewReports() {
     <div class="card-sub">${hasSpend ? 'إجمالي الشهر ' + fmt(br.total) + ' جنيه' : 'لسه محتاج بيانات أكتر'}</div>
     ${cats.length ? cats.map(c => {
       const cs = catCapState(c.k, c.v);
-      const dl = cs && st.isCurrent ? ' · فاضل ' + st.daysLeft + ' يوم' : '';
+      const dl = cs && st.isCurrent ? ' · فاضل ' + pl(st.daysLeft, 'يوم', 'يومين', 'أيام', 'يوم') : '';
       return `<div class="catrow${cs && cs.over ? ' over' : ''}">
       <div class="catrow-top"><div class="catrow-name">${catOf(c.k).name}</div><div class="catrow-pct"><span class="num">${c.pct}%</span></div></div>
       <div class="bar"><i style="width:${Math.max(3, c.pct)}%;${cs && cs.over ? 'background:var(--red)' : ''}"></i></div>
@@ -1813,9 +1972,9 @@ function viewReports() {
       ${plan.rows.map((r, i) => `<div class="plan-line">
         <div class="plan-num">${i + 1}</div>
         <div class="plan-main">${esc(r.d.name)}<div class="small" style="margin-top:2px">متبقي ${fmt(r.rem)} جنيه · قسط ${fmt(r.d.installment || 0)}</div></div>
-        <div class="plan-side">${r.m != null ? r.m + ' شهر' : 'حدد القسط'}</div>
+        <div class="plan-side">${r.m != null ? pl(r.m, 'شهر', 'شهرين', 'شهور', 'شهر') : 'حدد القسط'}</div>
       </div>`).join('')}
-      <div class="result"><span class="big">${plan.months} شهر وتكون خلصت كل الديون</span>آخر دين يتسدد حوالي ${plan.endLabel} · إجمالي ${fmt(plan.total)} جنيه</div>`
+      <div class="result"><span class="big">${pl(plan.months, 'شهر', 'شهرين', 'شهور', 'شهر')} وتكون خلصت كل الديون</span>آخر دين يتسدد حوالي ${plan.endLabel} · إجمالي ${fmt(plan.total)} جنيه</div>`
       : `<div class="small">مفيش ديون عليّا مسجلة.</div>`}
     ${R.plan === 'rate' && S.debts.some(d => (d.k || 'owe') === 'owe' && !(Number(d.rate) > 0)) ? `<div class="hint">مفيش فايدة مسجلة على بعض الديون، فات رتبت بالمبلغ المتبقي.</div>` : ''}
   </div>
@@ -1843,7 +2002,7 @@ function openSettings() {
 
       <div class="divider"></div>
       <div class="card-title">التصنيفات</div>
-      <div class="card-sub" id="catStatus">${CATS.length} تصنيف — تقدر تضيف وتغيّر الاسم وتمسح، والعمليات مش بتضيع.</div>
+      <div class="card-sub" id="catStatus">${pl(CATS.length, 'تصنيف', 'تصنيفين', 'تصنيفات', 'تصنيف')} — تقدر تضيف وتغيّر الاسم وتمسح، والعمليات مش بتضيع.</div>
       <button class="mini" style="width:100%;height:48px" data-act="openCats">إدارة التصنيفات</button>
       <button class="mini" style="width:100%;height:48px;margin-top:10px" data-act="openCatCaps">سقوف البنود</button>
 
@@ -2135,7 +2294,7 @@ function catMgrRow(c, isChild) {
   const kids = childrenOf(c.id).length;
   return `<div class="rep-row" style="${isChild ? 'padding-inline-start:20px' : ''}">
     <div class="r-name">${esc(c.name)}${c.kind === 'money' ? ' <span class="tag" style="font-size:11px">علاقة فلوس</span>' : ''}${c.kind === 'income' ? ' <span class="tag" style="font-size:11px">دخل</span>' : ''}${c.kind === 'debt' ? ' <span class="tag" style="font-size:11px">ديون</span>' : ''}
-      <div class="small" style="margin-top:2px">${used ? used + ' عملية' : 'مفيش عمليات'}${kids ? ' · ' + kids + ' فرعي' : ''}</div></div>
+      <div class="small" style="margin-top:2px">${used ? pl(used, 'عملية', 'عمليتين', 'عمليات', 'عملية') : 'مفيش عمليات'}${kids ? ' · ' + kids + ' فرعي' : ''}</div></div>
     <div style="display:flex;gap:6px;flex:0 0 auto">
       ${!isChild ? `<button class="mini" style="height:34px;padding:0 10px;font-size:12.5px;white-space:nowrap" data-act="catAddSub" data-id="${esc(c.id)}">+ فرعي</button>` : ''}
       <button class="mini" style="height:34px;padding:0 10px;font-size:12.5px;white-space:nowrap" data-act="catEdit" data-id="${esc(c.id)}">تعديل</button>
@@ -2198,7 +2357,7 @@ function openCatMove(id, used) {
   openSheet(`
     <div class="sheet-head"><button class="x" data-act="openCats">${I.back}</button><h3>انقل العمليات</h3><div class="sp"></div></div>
     <div class="form">
-      <div class="card-sub">تصنيف «${esc(catOf(id).name)}» عليه ${used} عملية. مش هيمسح وعملياته تضيع — اختار تصنيف تنقلهم عليه:</div>
+      <div class="card-sub">تصنيف «${esc(catOf(id).name)}» عليه ${pl(used, 'عملية', 'عمليتين', 'عمليات', 'عملية')}. مش هيمسح وعملياته تضيع — اختار تصنيف تنقلهم عليه:</div>
       ${targets.map(t => `<button class="mini" style="width:100%;height:46px;margin-top:8px" data-act="catMoveTo" data-from="${esc(id)}" data-to="${esc(t.id)}">${esc(t.name)}</button>`).join('')}
     </div>`);
 }
@@ -2258,7 +2417,7 @@ async function applyImport(text, fromCloud) {
   const m = migrate(d);
   if (!m.state.tx.length && !m.state.debts.length) { toast('الملف مافيهوش عمليات'); return; }
   const msg = (fromCloud ? 'النسخة السحابية فيها ' : 'الاستيراد هيستبدل كل البيانات الحالية (' + S.tx.length + ' عملية) بـ')
-    + m.state.tx.length + ' عملية' + (m.state.debts.length ? ' و' + m.state.debts.length + ' دين' : '') + '. تكمل؟';
+    + pl(m.state.tx.length, 'عملية', 'عمليتين', 'عمليات', 'عملية') + (m.state.debts.length ? ' و' + pl(m.state.debts.length, 'دين', 'دينين', 'ديون', 'دين') : '') + '. تكمل؟';
   if (!(await askConfirm(msg))) return;
   const keep = S.settings.cloud;
   S = m.state;
@@ -2757,15 +2916,43 @@ function chatData() {
 }
 
 let CHAT_STATE = null;
+const CHAT_CTX_TTL = 30 * 60 * 1000;
 function chatState() {
   const E = ChatE();
   if (!E) return null;
   chatWire();
-  if (!CHAT_STATE) CHAT_STATE = E.newState(chatData());
-  else CHAT_STATE.data = chatData();
+  if (!CHAT_STATE) {
+    CHAT_STATE = E.newState(chatData());
+    /* السؤال المعلّق بيفضل عايش بعد إعادة التحميل — زي ما المحادثة نفسها بتفضل */
+    try {
+      const fromData = (S && S.chatCtx && S.chatCtx.at) ? S.chatCtx : null;
+      const c = fromData || JSON.parse(localStorage.getItem(CHAT_CTX_KEY) || 'null');
+      if (c && c.at && Date.now() - c.at < CHAT_CTX_TTL) {
+        CHAT_STATE.pending = c.pending || null;
+        CHAT_STATE.lastCalc = c.lastCalc || null;
+        CHAT_STATE.lastOptions = c.lastOptions || null;
+        CHAT_STATE.turns = Number(c.turns) || 0;
+        CHAT_STATE.lastAt = Number(c.at) || 0;
+        if (CHAT_STATE.pending) CHAT_STATE.pending.sessionId = CHAT_STATE.sessionId;
+      }
+    } catch (e) {}
+  } else CHAT_STATE.data = chatData();
   if (!S.chatLinks) S.chatLinks = {};
   CHAT_STATE.links = S.chatLinks;
   return CHAT_STATE;
+}
+const CHAT_CTX_KEY = 'masareef.chatctx.v1';
+function chatSaveCtx() {
+  if (!CHAT_STATE) return;
+  const ctx = {
+    pending: CHAT_STATE.pending || null,
+    lastCalc: CHAT_STATE.lastCalc || null,
+    lastOptions: CHAT_STATE.lastOptions || null,
+    turns: CHAT_STATE.turns || 0,
+    at: Date.now()
+  };
+  try { localStorage.setItem(CHAT_CTX_KEY, JSON.stringify(ctx)); } catch (e) {}
+  try { S.chatCtx = ctx; save(); } catch (e) {}
 }
 
 function chatApply(actions) {
@@ -2797,6 +2984,15 @@ function chatApply(actions) {
     }
     if (a.type === 'delete_last') { if (S.tx.length) S.tx.pop(); }
     if (a.type === 'edit_last_amount') { const t = S.tx[S.tx.length - 1]; if (t) t.a = aiNum(a.amount); }
+    if (a.type === 'said_no') {
+      S.saidNo = Array.isArray(S.saidNo) ? S.saidNo : [];
+      const d = a.date || ymd(new Date());
+      const nm = String(a.name || 'حاجة').slice(0, 40);
+      const dup = S.saidNo.some(x => norm0(x.name) === norm0(nm) && Number(x.amount) === Number(a.amount) && x.d === d);
+      if (!dup && Number(a.amount) > 0) {
+        S.saidNo.push({ id: uid(), name: nm, amount: aiNum(a.amount), reason: String(a.reason || '').slice(0, 140), d: d, ts: Date.now() });
+      }
+    }
     if (a.type === 'add_recurring') {
       S.bills = (S.bills || []).concat([{
         id: uid(), name: String(a.name || 'مصروف متكرر').slice(0, 30), amount: aiNum(a.amount),
@@ -2814,7 +3010,7 @@ function viewAsk() {
   <div class="chat">
     <div class="chat-head"><h1>اسأل</h1><span class="sub">بيفهم كلامك · والأرقام من بياناتك · من غير نت</span></div>
     <div class="chat-log" id="chatLog">
-      ${msgs.length ? msgs.map(m => `<div class="msg ${m.r === 'u' ? 'u' : 'b'}">${esc(m.t)}</div>`).join('')
+      ${msgs.length ? msgs.map(m => `<div class="msg ${m.r === 'u' ? 'u' : 'b'}">${m.r === 'u' ? esc(m.t) : esc(m.t).replace(/\n/g, '<br>')}</div>`).join('')
         : `<div class="msg b">أهلاً يا محمود. قوللي اللي حصل: «صرفت ٥٠ جنيه أكل» أو «اكلت كشري بـ٤٥»، واسألني: «صرفت كام الشهر ده؟» أو «عايز أشتري تليفون».</div>`}
     </div>
     <div class="chips">${chips.map(c => `<button data-act="chip" data-q="${esc(c)}">${esc(c)}</button>`).join('')}</div>
@@ -2840,6 +3036,7 @@ function sendAsk(text) {
   let r;
   try { r = E.answer(chatState(), q, Date.now()); }
   catch (e) { r = { reply: 'حصلت مشكلة وأنا بفهم الجملة. جرب تقولها بطريقة تانية.', actions: [], pending: null }; }
+  try { chatSaveCtx(); } catch (e) {}
   try { chatApply(r.actions); } catch (e) {}
   pushChat('b', r.reply);
   render();
@@ -2866,6 +3063,22 @@ ROOT.addEventListener('click', async ev => {
     case 'toggleShow': SHOW = !SHOW; render(); break;
     case 'duePaid': if (el.getAttribute('data-kind') === 'debt') payDebtNow(el.getAttribute('data-id')); else payBillNow(el.getAttribute('data-id')); break;
     case 'dueSnooze': snoozeBill(el.getAttribute('data-id')); break;
+    case 'saidNo': openSaidNo(el.getAttribute('data-id')); break;
+    case 'saidNoDel': {
+      const id = el.getAttribute('data-id');
+      if (!(await askConfirm('تمسحها من «قلت لها لأ»؟'))) return;
+      S.saidNo = (Array.isArray(S.saidNo) ? S.saidNo : []).filter(x => x.id !== id);
+      save(); closeSheet(); render(); toast('اتشالت');
+      break;
+    }
+    case 'forgotNew': openForgotForm(); break;
+    case 'forgotSave': saveForgot(); break;
+    case 'forgotDel': {
+      const id = el.getAttribute('data-id');
+      S.forgot = (Array.isArray(S.forgot) ? S.forgot : []).filter(x => x.id !== id);
+      save(); render(); toast('اتشالت');
+      break;
+    }
     case 'openBills': openBills(); break;
     case 'billNew': openBillForm(null); break;
     case 'billEdit': openBillForm(el.getAttribute('data-id')); break;
@@ -3036,7 +3249,7 @@ const hadLocal = load();
 if (!hadLocal) applyCats();
 if (hadLocal) mirror(JSON.stringify(S));   // أول ما يفتح، نتأكد إن في نسخة على الجهاز
 render();
-if (!hadLocal) {
+if (!hadLocal && !(OPTS && OPTS.fresh)) {
   bootRestore(function (restored) {
     if (!restored) return;
     if (S.ctx) CTX = S.ctx;

@@ -55,7 +55,7 @@
     'ميه': 100, 'مية': 100, 'مايه': 100, 'مئه': 100, 'ميتين': 200, 'متين': 200,
     'تلتميه': 300, 'تلتمية': 300, 'ربعميه': 400, 'خمسميه': 500, 'خمسميت': 500,
     'ستميه': 600, 'سبعميه': 700, 'تمنميه': 800, 'تسعميه': 900,
-    'الف': 1000, 'ألف': 1000, 'الفين': 2000, 'مليون': 1000000
+    'الف': 1000, 'ألف': 1000, 'الاف': 1000, 'الالف': 1000, 'الفين': 2000, 'مليون': 1000000
   };
   var VAGUE = ['شويه', 'كتير', 'حاجه', 'حاجات', 'مبلغ', 'كام', 'قد', 'ايه', 'فلوس', 'مصاريف', 'حوالين', 'تقريبا'];
   var JOINERS = ['و', 'او', 'بـ', 'ب', 'حوالي', 'نحو', 'يساوي'];
@@ -123,6 +123,24 @@
     return { ok: true, value: round2(val2) };
   }
   function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  /* «ده رقم لوحده؟» — أرقام أو كلمات أرقام أو جنيه/ألف وبس. أي كلام تاني مش رقم مجرد. */
+  function bareAmount(text) {
+    var t = normalise(text);
+    if (!t) return null;
+    var ws = t.split(' ');
+    if (ws.length > 3) return null;
+    var a = parseAmount(text);
+    if (!a || !a.ok || !(a.value > 0)) return null;
+    var ok = 0;
+    for (var i = 0; i < ws.length; i++) {
+      var w = ws[i];
+      if (/^\d+([.,]\d+)?$/.test(w)) { ok++; continue; }
+      if (NUM[fold(w)] != null || NUM[w] != null || NUM[normNumWord(w)] != null) { ok++; continue; }
+      if (['جنيه', 'جنية', 'ج', 'الف', 'الاف', 'بس', 'كده', 'كدا', 'بالظبط', 'دولار', 'k'].indexOf(w) >= 0) { ok++; continue; }
+      if (JOINERS.indexOf(fold(w)) >= 0) { ok++; continue; }
+    }
+    return ok === ws.length ? a : null;
+  }
   function daysWord(n) { n = Number(n) || 0; return n === 1 ? 'يوم' : (n === 2 ? 'يومين' : (n <= 10 ? n + ' أيام' : n + ' يوم')); }
 
   /* ============ ٣) الأفعال والكلمات ============ */
@@ -646,11 +664,81 @@
     var ms = (data && data.months) || [];
     return ms.slice().sort(function (a, b) { return a.ym < b.ym ? 1 : -1; });
   }
-  function avgOf(data) {
+  /* صورة الفلوس: رقم واحد لكل حاجة، وكل رقم ليه مصدر واحد.
+     - الشهر الحالي فيه دخل مسجل؟ يبقى هو الأساس (دخله ومصروفه).
+     - لأ؟ يبقى متوسط الشهور اللي فيها دخل — ودخله ومصروفه من نفس الشهور.
+     - مفيش دخل خالص؟ التحويلات، ولو مفيش، مفيش صورة أصلاً (src='none') وبنطلب الدخل. */
+  function picture(data) {
     var ms = monthsOf(data).slice(0, 3);
-    var inc = 0, exp = 0, ni = 0, ne = 0;
-    ms.forEach(function (m) { if (m.income > 0) { inc += m.income; ni++; } if (m.spent > 0) { exp += m.spent; ne++; } });
-    return { avgIncome: ni ? inc / ni : 0, avgExpense: ne ? exp / ne : 0, months: Math.max(ni, ne) };
+    var cur = ms.filter(function (m) { return m.ym === (data && data.ym); })[0] || null;
+    var p = { inc: 0, exp: 0, surplus: 0, src: 'none', label: '', months: 0 };
+    if (cur && Number(cur.income) > 0) {
+      p.inc = Number(cur.income) || 0; p.exp = Number(cur.spent) || 0;
+      p.src = 'month'; p.label = 'الشهر ده'; p.months = 1;
+    } else {
+      var w = ms.filter(function (m) { return Number(m.income) > 0; });
+      if (w.length) {
+        var si = 0, se = 0;
+        w.forEach(function (m) { si += Number(m.income) || 0; se += Number(m.spent) || 0; });
+        p.inc = si / w.length; p.exp = se / w.length;
+        p.src = 'avg'; p.months = w.length;
+        p.label = w.length === 1 ? 'الشهر اللي فيه دخل' : ('متوسط ' + w.length + ' شهور فيها دخل');
+      } else {
+        var t = transferAvg(data);
+        if (t > 0) {
+          var se2 = 0, ne2 = 0;
+          ms.forEach(function (m) { if (Number(m.spent) > 0) { se2 += Number(m.spent) || 0; ne2++; } });
+          p.inc = t; p.exp = ne2 ? se2 / ne2 : 0; p.src = 'transfer'; p.months = ne2;
+          p.label = 'متوسط التحويلات';
+        }
+      }
+    }
+    p.inc = round2(p.inc); p.exp = round2(p.exp); p.surplus = round2(p.inc - p.exp);
+    return p;
+  }
+  function avgOf(data) { var p = picture(data); return { avgIncome: p.inc, avgExpense: p.exp, months: p.months }; }
+  /* منين جت الأرقام: دخل ومصروف بس — من غير ما نعيد النتيجة مرتين */
+  function breakdown(p) {
+    if (!p || p.src === 'none') return '';
+    var pre = p.src === 'month' ? '' : 'متوسط ';
+    return pre + 'دخل ' + fmt(p.inc) + ' ومصروف ' + fmt(p.exp);
+  }
+  function sourceLine(p) { var b = breakdown(p); return b ? ('(' + b + '.)') : ''; }
+  /* الفاضل المتاح فعلاً دلوقتي (بعد ديون الشهر) */
+  function capacity(data) {
+    var pic = picture(data), cur = monthNow(data);
+    var debts = Number((data && data.debtsThisMonth) || 0);
+    return pic.src === 'month' ? round2(pic.inc - cur.spent - debts) : round2(pic.surplus - debts);
+  }
+  function catAvg(data, id) {
+    var ms = monthsOf(data).slice(0, 3), sum = 0, n = 0;
+    ms.forEach(function (m) { var v = Number((m.cats || {})[id] || 0); if (v > 0) { sum += v; n++; } });
+    return n ? round2(sum / n) : 0;
+  }
+  function months1(n) { var v = Math.round((Number(n) || 0) * 10) / 10; return String(v); }
+  /* السعر الحقيقي: المبلغ بمقياس حياته هو — أكله وشغله. البيانات مش كفاية؟ بيسكت. */
+  function realPrice(data, amount) {
+    var a = Number(amount) || 0;
+    if (!(a > 0)) return '';
+    var parts = [];
+    var food = catAvg(data, 'food');
+    if (food > 0 && a / food >= 0.3) parts.push(months1(a / food) + ' شهر من أكلك (' + fmt(food) + ' في الشهر)');
+    var p = picture(data);
+    if (p.inc > 0) {
+      var day = p.inc / 30;
+      if (day > 0) { var dn = Math.round(a / day); parts.push((dn === 1 ? 'يوم' : dn === 2 ? 'يومين' : fmt(dn) + ' ' + (dn <= 10 ? 'أيام' : 'يوم')) + ' شغل (دخلك ' + fmt(p.inc) + ' في الشهر)'); }
+    }
+    if (!parts.length) return '';
+    return 'السعر الحقيقي: ' + fmt(a) + ' = ' + parts.join('، أو ') + '.';
+  }
+  function thingName(held) { return (held && held.thing && held.thing.word) ? defOf(held.thing.word) : ''; }
+  /* الحكم: بينفع ولا لأ، وسبب واحد مفهوم — والرفض بيتسجل لوحده */
+  function markVerdict(state, ok, name, amount, reason) {
+    state.verdict = { k: ok ? 'ok' : 'bad', name: String(name || ''), amount: Number(amount) || 0, reason: String(reason || '') };
+    if (!ok && (Number(amount) || 0) > 0) {
+      state.verdict.action = { type: 'said_no', name: String(name || 'حاجة'), amount: Number(amount) || 0, reason: String(reason || ''), date: (state.data && state.data.today) || '' };
+    }
+    return state.verdict;
   }
   /* التحويلات مش دخل جديد، بس لو مفيش دخل مسجل هي اللي بتحرك الشهر — بنحسبها ونقول */
   function transferAvg(data) {
@@ -658,29 +746,21 @@
     ms.forEach(function (m) { var v = (m.cats && m.cats.transfer) || 0; if (v > 0) { sum += v; n++; } });
     return n ? round2(sum / n) : 0;
   }
-  function incomeOf(data) {
-    var a = avgOf(data);
-    if (a.avgIncome > 0) return { income: a.avgIncome, source: 'income' };
-    var t = transferAvg(data);
-    if (t > 0) return { income: t, source: 'transfer' };
-    return { income: 0, source: 'none' };
-  }
+  function incomeOf(data) { var p = picture(data); return { income: p.inc, source: p.src }; }
   function incomeNote(inc) {
-    return inc.source === 'transfer'
-      ? ('بحسب التحويلات (' + fmt(inc.income) + ' في الشهر) كدخل — مفيش دخل مسجل غيرها. ')
-      : '';
+    if (inc && inc.source === 'transfer') return 'بحسب التحويلات (' + fmt(inc.income) + ' في الشهر) كدخل — مفيش دخل مسجل غيرها. ';
+    return '';
   }
-  function surplusOf(data) { var a = avgOf(data); return round2(a.avgIncome - a.avgExpense); }
+  function surplusOf(data) { return picture(data).surplus; }
   function monthNow(data) {
     var ms = monthsOf(data);
     var cur = ms.filter(function (m) { return m.ym === data.ym; })[0];
     return cur || { ym: data.ym, spent: 0, income: 0 };
   }
   function leftOf(data) {
-    var cur = monthNow(data), a = avgOf(data);
-    var inc = cur.income > 0 ? cur.income : a.avgIncome;
+    var cur = monthNow(data), p = picture(data);
     var debts = Number(data.debtsThisMonth || 0);
-    return { left: round2(inc - cur.spent - debts), income: inc, spent: cur.spent, debts: debts, usedAvg: cur.income <= 0 };
+    return { left: round2(p.inc - cur.spent - debts), income: p.inc, spent: cur.spent, debts: debts, usedAvg: p.src === 'avg', src: p.src };
   }
   function catTotal(data, id) {
     var cur = monthNow(data);
@@ -749,11 +829,40 @@
     party: 'مين؟',
     which_amount: 'في أكتر من مبلغ — أسجل أنهي واحد؟'
   };
+  /* السؤال المعلّق بيفضل عايش بعد إعادة تحميل الصفحة، زي ما المحادثة نفسها بتفضل */
+  var CTX_KEY = 'masareef.chatctx.v1', CTX_TTL = 30 * 60 * 1000;
+  function saveCtx(state) {
+    try {
+      if (typeof localStorage === 'undefined' || !state) return;
+      localStorage.setItem(CTX_KEY, JSON.stringify({
+        pending: state.pending || null, lastCalc: state.lastCalc || null,
+        lastOptions: state.lastOptions || null, turns: state.turns || 0, at: Date.now()
+      }));
+    } catch (e) {}
+  }
+  function loadCtx(st) {
+    try {
+      if (typeof localStorage === 'undefined') return st;
+      var c = JSON.parse(localStorage.getItem(CTX_KEY) || 'null');
+      if (c && c.at && Date.now() - c.at < CTX_TTL) {
+        st.pending = c.pending || null;
+        st.lastCalc = c.lastCalc || null;
+        st.lastOptions = c.lastOptions || null;
+        st.turns = Number(c.turns) || 0;
+        st.lastAt = Number(c.at) || 0;
+        if (st.pending) st.pending.sessionId = st.sessionId;
+      }
+    } catch (e) {}
+    return st;
+  }
   function newState(data) {
-    return { data: data || null, pending: null, links: {}, turns: 0, lastAt: 0, sessionId: 's1', log: [], createdCats: [] };
+    return loadCtx({ data: data || null, pending: null, links: {}, turns: 0, lastAt: 0, sessionId: 's1', log: [], createdCats: [] });
   }
   function out(state, reply, extra) {
-    var r = { reply: reply, actions: (extra && extra.actions) || [], pending: state.pending || null };
+    var acts = (extra && extra.actions) || [];
+    var v = state.verdict || null;
+    if (v && v.action) acts = acts.concat([v.action]);
+    var r = { reply: reply, actions: acts, pending: state.pending || null, verdict: v };
     if (extra && extra.pending !== undefined) { state.pending = extra.pending; r.pending = state.pending; }
     state.log.push({ at: state.turns, reply: reply });
     return r;
@@ -789,10 +898,10 @@
       return 'لأن القسط ' + fmt(c.pay) + ' وفاضلك ' + fmt(c.surplus) + '، فبيفضل معاك ' + fmt(c.rest) + ' في الشهر — حوالي ' + fmt(c.perDay) + ' في اليوم. القسط لوحده ' + c.share + '٪ من فاضلك.';
     }
     if (c.kind === 'cash') {
-      return 'لأن ' + (c.thing ? defOf(c.thing.word) : 'الحاجة') + ' بـ' + fmt(c.price) + ' وفاضلك ' + fmt(c.surplus) + ' في الشهر، فمحتاج ' + c.need + ' شهر تحوشها من غير ما تلمس باقي مصاريفك.';
+      return 'لأن ' + (c.thing ? defOf(c.thing.word) : 'الحاجة') + ' بـ' + fmt(c.price) + ' وفاضلك ' + fmt(c.surplus) + ' في الشهر، فمحتاج ' + monthsWord(c.need) + ' تحوشها من غير ما تلمس باقي مصاريفك.';
     }
     if (c.kind === 'save') {
-      return 'لأن هدفك ' + fmt(c.target) + ' وفاضلك ' + fmt(c.surplus) + ' في الشهر، فمحتاج ' + c.need + ' شهر على الأقل.';
+      return 'لأن هدفك ' + fmt(c.target) + ' وفاضلك ' + fmt(c.surplus) + ' في الشهر، فمحتاج ' + monthsWord(c.need) + ' على الأقل.';
     }
     if (c.kind === 'bulk') {
       return 'لأن فاضل الشهر ' + fmt(c.left) + ' والمصاريف اللي بتقول عليها ' + fmt(c.total) + '، فالفرق ' + fmt(Math.abs(c.left - c.total)) + (c.total > c.left ? ' أكتر من الفاضل.' : ' في السهولة.');
@@ -805,11 +914,18 @@
 
   /* ============ ٨) الإجابة ============ */
   function answer(state, text, nowMs) {
+    var res = answerCore(state, text, nowMs);
+    saveCtx(state);
+    return res;
+  }
+  function answerCore(state, text, nowMs) {
     state = state || newState(null);
     if (!state.links) state.links = {};
+    state.verdict = null;
     state.turns = (state.turns || 0) + 1;
     var now = nowMs || Date.now();
     var t = normalise(text);
+    var bareAmt = bareAmount(text);
 
     if (state.pending) {
       if ((state.lastAt && now - state.lastAt > STATE_TTL) || state.pending.sessionId !== state.sessionId) state.pending = null;
@@ -833,12 +949,23 @@
     }
 
 
+    /* رقم لوحده ومفيش سؤال مفتوح: مش بنسجل حاجة على طول — بنسأل الأول */
+    if (!state.pending && bareAmt) {
+      return ask(state, 'bare_amount', 'الـ' + fmt(bareAmt.value) + ' دي مصروف ولا دخل؟', { amount: bareAmt.value });
+    }
+
     var cls = classifyIntent(text, state);
 
     var barePick = lastOptionPick(text, state);
     if (barePick) return barePick;
 
     if (state.pending) {
+      /* رقم لوحده والسؤال مش سؤال رقم: منسجلش حاجة — نعيد السؤال */
+      var NUM_KINDS = ['amount', 'which_amount', 'price', 'income', 'months', 'save_months', 'jameya_share', 'jameya_months', 'bulk_total', 'bare_amount'];
+      if (bareAmt && NUM_KINDS.indexOf(state.pending.kind) < 0) {
+        state.pending.noProgress = (state.pending.noProgress || 0) + 1;
+        return out(state, state.pending.reask, { pending: state.pending });
+      }
       var used = consumePending(state, text, cls);
       if (used) return used;
       if (cls.intent === 'unsure' && (cls.options || []).length) {
@@ -888,8 +1015,29 @@
     if (res && res.reply) res.reply = 'تمام، فهمتها: ' + opt.label + '.\n' + res.reply;
     return res;
   }
+  var DUNNO_RE = /^(مش عارف|معرفش|مش عارفه|مش متاكد|مش متأكد|مش فاكر|نسيت|تقريبا|تقريبًا|مش عارف والله)/;
+  var DUNNO_MSG = {
+    price: 'معلش، اكتب سعر تقريبي وأنا أحسبها على طول.',
+    amount: 'اكتب المبلغ اللي فاكره، ولو تقريبي مفيش مشكلة.',
+    which_amount: 'في أكتر من مبلغ — اكتب المبلغ اللي تقصده.',
+    cash_or_installments: 'تحب تدفعها كاش ولا أقساط؟',
+    months: 'اكتب عدد الشهور، من ١ لـ٦٠.',
+    save_months: 'على كام شهر تحب تحوشها؟',
+    category: 'على إيه؟ اكتب كلمة واحدة وأنا أسجلها في بندها.',
+    income: 'دخلك في الشهر كام؟ اكتب رقم تقريبي وأنا أكمل.',
+    repeat: 'تتكرر كل شهر؟ قوللي أيوه ولا لأ.',
+    newcat: 'أعمله بند جديد وأسجل فيه؟ أيوه ولا لأ.',
+    party: 'مين الشخص؟ اكتب اسمه.',
+    jameya_share: 'بتدفع كام في الشهر في الجمعية؟',
+    jameya_months: 'على كام شهر الجمعية؟',
+    bulk_total: 'إجمالي المصاريف اللي في دماغك كام؟'
+  };
   function consumePending(state, text, cls) {
     var p = state.pending, held = p.held || {}, amt, cat, w;
+    /* «مش عارف» = إجابة، مش كلام جديد: نطمّن ونسيب السؤال مفتوح */
+    if (DUNNO_RE.test(normalise(text))) {
+      return out(state, DUNNO_MSG[p.kind] || 'معلش، قوللي أقرب حاجة في دماغك وأنا أكمل.', { pending: p });
+    }
     if (p.kind === 'amount' || p.kind === 'which_amount') {
       amt = parseAmount(text);
       if (amt.ok) { held.amount = amt.value; p.held = held; return continueRecord(state, held, p); }
@@ -1005,13 +1153,26 @@
     }
     if (p.kind === 'price') {
       amt = parseAmount(text);
+      if (amt.ok && amt.value > 0 && amt.value < 100) {
+        return out(state, 'الـ' + fmt(amt.value) + ' جنيه؟ ولا قصدك ' + fmt(amt.value * 1000) + '؟ اكتب الرقم كامل وأنا أكمل.', { pending: p });
+      }
       if (amt.ok) {
         held.price = amt.value; p.held = held;
-        var d = state.data || {}, av = avgOf(d), inc = incomeOf(d), sp = round2(inc.income - av.avgExpense);
-        if (!av.months || inc.income <= 0) return ask(state, 'income', 'مسجل عندي مصاريف ومفيش دخل ولا تحويلات. دخلك في الشهر كام؟', held);
-        if (sp <= 0) return ask(state, 'cash_or_installments', 'متوسط مصروفك أكتر من دخلك بـ' + fmt(-sp) + ' في الشهر، فمفيش فايض تحوش منه. تحب ' + payQ(held.thing), held);
-        return ask(state, 'cash_or_installments', 'تمام. ' + payQ(held.thing), held);
+        var picP = picture(state.data || {});
+        var nmP = thingName(held);
+        if (picP.src === 'none') return ask(state, 'income', 'عشان أحكم على ' + (nmP || 'الحاجة دي') + ' صح، محتاج أعرف دخلك. دخلك في الشهر كام؟', held);
+        return ask(state, 'cash_or_installments', (nmP ? nmP + ' بـ' + fmt(amt.value) + '. ' : 'تمام. ') + payQ(held.thing), held);
       }
+      return null;
+    }
+    if (p.kind === 'bare_amount') {
+      var tb = normalise(text);
+      if (/(مصروف|صرفت|دفعت|خرج|اشتريت|كلت)/.test(tb)) { held.type = 'out'; p.held = held; return ask(state, 'category', 'على إيه الـ' + fmt(held.amount) + '؟', held); }
+      if (/(دخل|قبضت|مرتب|راتب|جالي|وصلني|استلمت|حولت|تحويل)/.test(tb)) {
+        state.pending = null;
+        return out(state, 'تمام، سجلت دخل ' + fmt(held.amount) + ' جنيه.', { actions: [{ type: 'add_tx', kind: 'in', amount: held.amount, cat: 'income', note: 'دخل' }], pending: null });
+      }
+      if (/(مش|بلاش|لا|سيب|الغي)/.test(tb)) { state.pending = null; return out(state, 'خلاص سيبناها.', { pending: null }); }
       return null;
     }
     if (p.kind === 'jameya_share') {
@@ -1150,89 +1311,146 @@
   }
 
   /* ============ ١٢) المستشار ============ */
+  /* الحكم: «ينفع» أو «مش هينفع» الأول، وبعده جملة واحدة بأرقامه.
+     الرقم اللي بيتقال مرة واحدة بس؛ تفصيل الدخل والمصروف بيروح للكارت أو لسؤال «ليه؟». */
+  function pricePhrase(nm, price) {
+    return nm ? (nm + ' بـ' + fmt(price)) : ('المبلغ ' + fmt(price));
+  }
   function cashAdvice(state, held, p) {
-    var d = state.data || {}, av = avgOf(d), inc = incomeOf(d), sp = round2(inc.income - av.avgExpense);
-    var price = held.price || 0;
-    if (sp <= 0) { state.pending = null; return out(state, 'مفيش فايض شهري أحوش منه دلوقتي.', { pending: null }); }
-    var need = Math.max(1, Math.ceil(price / sp));
-    var head = held.thing ? (defOf(held.thing.word) + ' بـ' + fmt(price) + '. ') : ('الـ' + fmt(price) + ' ');
-    var verdict = need >= 6 ? ('يعني ' + need + ' شهور من فاضلك كله — ده كتير.') : ('يعني ' + need + ' شهور وتحوشها.');
-    state.lastCalc = { kind: 'cash', price: price, surplus: sp, need: need, thing: held.thing };
-    return ask(state, 'save_months', incomeNote(inc) + head + 'فاضلك ' + fmt(sp) + ' في الشهر — ' + verdict + ' تحب نحسبها على كام شهر؟', held);
+    var d = state.data || {}, pic = picture(d), price = Number(held.price) || 0;
+    var nm = thingName(held), cap = capacity(d);
+    var label = nm || ('الـ' + fmt(price) + ' جنيه'), pr = pricePhrase(nm, price);
+    if (pic.src === 'none') {
+      return ask(state, 'income', 'عشان أحكم على ' + (nm || 'الحاجة دي') + '، محتاج أعرف دخلك في الشهر. دخلك كام؟', held);
+    }
+    if (cap <= 0 || price > cap) {
+      var gap = round2(price - cap);
+      markVerdict(state, false, label, price,
+        'فاضلك ' + fmt(cap) + ' من ' + breakdown(pic) + (cap > 0 ? ' — ناقص ' + fmt(gap) + '.' : ' — مفيش فايض.'));
+      var msgB = 'مش هينفع تدفع ' + label + ' كاش دلوقتي — ' +
+        (cap > 0 ? ('فاضل من الشهر ' + fmt(cap) + ' و' + pr + '، ناقص ' + fmt(gap) + '.') : ('مفيش فايض في الشهر: ' + breakdown(pic) + '.')) +
+        (cap <= 0 ? ' محتاج تقلل مصروفك ' + fmt(round2(price - cap)) + ' عشان تجيبها.' : '');
+      var rpB = realPrice(d, price);
+      if (rpB) msgB += '\n' + rpB;
+      return out(state, msgB, { pending: null });
+    }
+    var leftAfter = round2(cap - price);
+    markVerdict(state, true, label, price,
+      'فاضلك ' + fmt(cap) + ' من ' + breakdown(pic) + ' — ' + pr + '، ' + (leftAfter > 0 ? 'يفضل ' + fmt(leftAfter) + '.' : 'هياخد الفاضل كله.'));
+    var msg = 'ينفع تدفع ' + label + ' كاش — ' + pr + ' وفاضل من الشهر ' + fmt(cap) + '، ' +
+      (leftAfter > 0 ? ('هيفضل معاك ' + fmt(leftAfter) + '.') : 'هياخد الفاضل كله، يفضل تستنى الشهر الجاي.');
+    var rp = realPrice(d, price);
+    if (rp) msg += '\n' + rp;
+    state.lastCalc = { kind: 'cash', price: price, surplus: cap, need: 1, thing: held.thing };
+    return out(state, msg, { pending: null });
   }
   function noFitAdvice(state, held, mode) {
     state.pending = null;
-    var d = state.data || {}, av = avgOf(d), inc = incomeOf(d), sp = round2(inc.income - av.avgExpense);
-    var gap = round2(-sp), price = held.price || 0;
-    var who = held.thing ? (defOf(held.thing.word) + ' بـ' + fmt(price)) : ('الـ' + fmt(price));
-    var head = gap > 0
-      ? (incomeNote(inc) + who + ' مش هتنفع دلوقتي: متوسط مصروفك أكتر من دخلك بـ' + fmt(gap) + ' في الشهر، فمفيش فايض تحوش منه.')
-      : (who + ' مش هتنفع دلوقتي: مفيش فايض في الشهر (دخلك ومصروفك زي بعض).');
+    var d = state.data || {}, pic = picture(d), price = Number(held.price) || 0;
+    var nm = thingName(held), cap = capacity(d);
+    var label = nm || ('الـ' + fmt(price) + ' جنيه'), pr = pricePhrase(nm, price);
+    markVerdict(state, false, label, price,
+      cap > 0 ? ('فاضلك ' + fmt(cap) + ' من ' + breakdown(pic) + ' — ناقص ' + fmt(round2(price - cap)) + '.')
+              : ('مفيش فايض في الشهر: ' + breakdown(pic) + '.'));
+    var msg = 'مش هينفع تدفع ' + label + ' دلوقتي — ' +
+      (cap > 0 ? ('فاضل من الشهر ' + fmt(cap) + ' و' + pr + '، ناقص ' + fmt(round2(price - cap)) + '.')
+               : ('مفيش فايض في الشهر (' + breakdown(pic) + ').'));
     if (mode === 'inst') {
-      var n = held.months || 12, pay = round2(price / n);
-      return out(state, head + ' ولو خدتها أقساط على ' + n + ' شهر، القسط ' + fmt(pay) + ' في الشهر — يعني محتاج تقلل مصروفك ' + fmt(round2(gap + pay)) + ' كل شهر عشان تمشي. تحب نشوف أكبر بند في مصروفك نقلله؟', { pending: null });
+      var n = Number(held.months) || 12, pay = round2(price / n);
+      msg += ' ولو أقساط على ' + monthsWord(n) + '، القسط ' + fmt(pay) + ' — يعني محتاج تقلل مصروفك ' + fmt(round2(pay - Math.max(0, cap))) + ' كل شهر.';
     }
-    return out(state, head + ' محتاج تقلل مصروفك ' + fmt(gap) + ' في الشهر (أو تزوّد دخلك) قبل ما تفكر فيها. تحب نشوف أكبر بند في مصروفك نقلله؟', { pending: null });
+    var rpN = realPrice(d, price);
+    if (rpN) msg += '\n' + rpN;
+    return out(state, msg, { pending: null });
   }
   function saveMonthsAdvice(state, held, p) {
     state.pending = null;
-    var d = state.data || {}, av = avgOf(d), inc = incomeOf(d), sp = round2(inc.income - av.avgExpense);
-    var price = held.price || 0, want = held.wantMonths || 0;
-    if (sp <= 0) return out(state, 'مفيش فايض شهري أحوش منه دلوقتي.', { pending: null });
-    var need = Math.max(1, Math.ceil(price / sp));
-    var per = round2(price / want);
-    state.lastCalc = { kind: 'save', target: price, surplus: sp, need: need };
-    if (per > sp) {
-      return out(state, 'لو عايزها في ' + want + ' شهر، محتاج تحوش ' + fmt(per) + ' في الشهر — وده أكتر من فاضلك (' + fmt(sp) + '). أسرع حاجة تقدر عليها فعلاً ' + need + ' شهر.', { pending: null });
+    var d = state.data || {}, pic = picture(d), price = Number(held.price) || 0;
+    var want = Number(held.wantMonths) || 0, nm = thingName(held), cap = capacity(d);
+    var label = nm || ('الـ' + fmt(price) + ' جنيه');
+    if (pic.src === 'none') return out(state, 'محتاج أعرف دخلك عشان أحسبها صح. دخلك في الشهر كام؟', { pending: null });
+    if (cap <= 0) {
+      markVerdict(state, false, label, price, 'مفيش فايض تحوش منه: ' + breakdown(pic) + '.');
+      return out(state, 'مش هينفع تحوش ' + fmt(price) + ' لـ' + (nm || 'الحاجة دي') + ' — مفيش فايض في الشهر (' + breakdown(pic) + ').', { pending: null });
     }
-    return out(state, 'لو حوشت ' + fmt(per) + ' في الشهر توصلها في ' + want + ' شهر، وهيفضل معاك ' + fmt(round2(sp - per)) + ' كل شهر.', { pending: null });
+    var need = Math.max(1, Math.ceil(price / cap));
+    var per = want > 0 ? round2(price / want) : 0;
+    state.lastCalc = { kind: 'save', target: price, surplus: cap, need: need };
+    if (want > 0 && per > cap) {
+      markVerdict(state, false, label, price, 'محتاج تحوش ' + fmt(per) + ' في الشهر وفاضلك ' + fmt(cap) + '.');
+      return out(state, 'مش هينفع ' + label + ' في ' + monthsWord(want) + ' — محتاج تحوش ' + fmt(per) + ' وفاضلك ' + fmt(cap) + '. أسرع حاجة تقدر عليها ' + monthsWord(need) + '.', { pending: null });
+    }
+    markVerdict(state, true, label, price, 'تحوش ' + fmt(per) + ' من فاضل ' + fmt(cap) + '.');
+    return out(state, 'ينفع ' + label + ' في ' + monthsWord(want) + ' — تحوش ' + fmt(per) + ' في الشهر من فاضل ' + fmt(cap) + '، وهيفضل معاك ' + fmt(round2(cap - per)) + '.', { pending: null });
   }
   function instAdvice(state, held, p) {
     state.pending = null;
-    var d = state.data || {}, av = avgOf(d), inc = incomeOf(d), sp = round2(inc.income - av.avgExpense);
-    var price = held.price || 0, n = held.months || 12;
+    var d = state.data || {}, pic = picture(d), price = Number(held.price) || 0;
+    var n = Number(held.months) || 12, nm = thingName(held), cap = capacity(d);
+    var label = nm || ('الـ' + fmt(price) + ' جنيه');
+    if (pic.src === 'none') return ask(state, 'income', 'محتاج أعرف دخلك الأول عشان أحسب القسط. دخلك في الشهر كام؟', held);
     var pay = round2(price / n), total = round2(pay * n);
-    var head2 = held.thing ? (defOf(held.thing.word) + ' بـ' + fmt(price) + '. ') : ('الـ' + fmt(price) + ' ');
-    var share = sp > 0 ? Math.round(pay / sp * 100) : 100;
-    var rest = round2(sp - pay), perDay = Math.max(0, Math.round(rest / 30));
-    var msg = incomeNote(inc) + head2 + 'القسط ' + fmt(pay) + ' في الشهر، وإجمالي ' + fmt(total) + '.';
-    if (share >= 100) msg += ' القسط لوحده هياخد فاضلك كله — ده مش ينفع.';
-    else if (share >= 35) msg += ' القسط هياخد ' + share + '٪ من فاضلك — ده كتير.';
-    else msg += ' القسط ' + share + '٪ من فاضلك — مقبول.';
-    msg += ' هيفضل معاك ' + fmt(rest) + ' في الشهر، حوالي ' + fmt(perDay) + ' في اليوم.';
-    state.lastCalc = { kind: 'inst', price: price, months: n, pay: pay, total: total, surplus: sp, share: share, rest: rest, perDay: perDay, thing: held.thing };
-    return out(state, msg, { pending: null });
+    var base = cap > 0 ? cap : 0;
+    var pct = base > 0 ? Math.round(pay / base * 100) : 100;
+    if (base <= 0 || pct > 70) {
+      var big = pay > base;
+      markVerdict(state, false, label, price,
+        'القسط ' + fmt(pay) + ' وفاضلك ' + fmt(base) + (big ? ' — القسط أكبر من الفاضل.' : ' — ' + pct + '٪ منه.'));
+      return out(state, 'مش هينفع ' + label + ' أقساط ' + monthsWord(n) + ' — القسط ' + fmt(pay) + ' و' + (big ? ('فاضل الشهر ' + fmt(base) + '، القسط أكبر من الفاضل كله.') : ('فاضل الشهر ' + fmt(base) + '، القسط لوحده ' + pct + '٪ منه.')) + ' محتاج تقلل مصروفك ' + fmt(round2(pay - base)) + ' في الشهر.', { pending: null });
+    }
+    var head = 'القسط ' + fmt(pay) + ' من فاضل ' + fmt(base) + ' (' + pct + '٪)، وهيفضل معاك ' + fmt(round2(base - pay)) + '.';
+    if (pct > 35) {
+      markVerdict(state, true, label, price, 'القسط ' + fmt(pay) + ' = ' + pct + '٪ من فاضلك ' + fmt(base) + '.');
+      return out(state, 'ينفع، بس هيضغط الشهر — ' + label + ' أقساط ' + monthsWord(n) + ': ' + head, { pending: null });
+    }
+    markVerdict(state, true, label, price, 'القسط ' + fmt(pay) + ' = ' + pct + '٪ من فاضلك ' + fmt(base) + '.');
+    return out(state, 'ينفع ' + label + ' أقساط ' + monthsWord(n) + ' — إجمالي ' + fmt(total) + '، ' + head, { pending: null });
   }
   function bulkAdvice(state, held, p) {
     state.pending = null;
-    var d = state.data || {}, l = leftOf(d), total = held.total || 0;
+    var d = state.data || {}, l = leftOf(d), total = Number(held.total) || 0;
     state.lastCalc = { kind: 'bulk', total: total, left: l };
     if (!avgOf(d).months) return out(state, 'لسه معنديش مصروف مسجل كفاية. سجّل كام عملية وأنا أحسبها.', { pending: null });
-    var msg = 'فاضل الشهر ' + fmt(l.left) + (d.daysLeft ? ' ولسه ' + daysWord(d.daysLeft) + '.' : '.');
-    if (total > l.left) msg += ' الـ' + fmt(total) + ' أكبر من الفاضل بـ' + fmt(round2(total - l.left)) + ' — لو صرفتهم هتقفل الشهر بالسالب.';
-    else msg += ' الـ' + fmt(total) + ' ينفع، وهيفضل معاك ' + fmt(round2(l.left - total)) + '.';
-    if (d.daysLeft && l.left > total) msg += ' يعني ' + fmt(round2((l.left - total) / d.daysLeft)) + ' في اليوم لباقي الشهر.';
-    else if (l.left <= total) msg += ' يعني مفيش فاضل لباقي الشهر.';
+    if (total > l.left) {
+      markVerdict(state, false, 'مصاريف ' + fmt(total), total, 'فاضل الشهر ' + fmt(l.left) + ' والمبلغ ' + fmt(total) + '.');
+      return out(state, 'مش هينفع تصرف ' + fmt(total) + ' كله — فاضل الشهر ' + fmt(l.left) + '، ناقص ' + fmt(round2(total - l.left)) + '.', { pending: null });
+    }
+    markVerdict(state, true, 'مصاريف ' + fmt(total), total, 'فاضل الشهر ' + fmt(l.left) + ' والمبلغ ' + fmt(total) + '.');
+    var msg = 'ينفع تصرف ' + fmt(total) + ' — فاضل الشهر ' + fmt(l.left) + '، وهيفضل معاك ' + fmt(round2(l.left - total)) + '.';
+    if (d.daysLeft) msg += ' يعني ' + fmt(round2((l.left - total) / d.daysLeft)) + ' في اليوم لباقي ' + daysWord(d.daysLeft) + '.';
     return out(state, msg, { pending: null });
   }
   function saveAdvice(state, held, p) {
     state.pending = null;
-    var d = state.data || {}, sp = surplusOf(d);
-    if (sp <= 0) return out(state, 'متوسط مصروفك أكتر من دخلك، مفيش فايز أحوش منه. نبدأ نقلل مصروف الأول؟', { pending: null });
-    var need = Math.max(1, Math.ceil(held.target / sp));
-    return out(state, 'عشان توصل لـ' + fmt(held.target) + '، محتاج تحوش ' + fmt(sp) + ' في الشهر — يعني ' + monthsWord(need) + '.', { pending: null });
+    var d = state.data || {}, pic = picture(d), cap = capacity(d);
+    var target = Number(held.target) || 0;
+    if (pic.src === 'none') return out(state, 'محتاج أعرف دخلك الأول. دخلك في الشهر كام؟', { pending: null });
+    if (cap <= 0) {
+      markVerdict(state, false, 'تحويش ' + fmt(target), target, 'مفيش فايض في الشهر: ' + breakdown(pic) + '.');
+      return out(state, 'مش هينفع تحوش ' + fmt(target) + ' دلوقتي — مفيش فايض في الشهر (' + breakdown(pic) + ').', { pending: null });
+    }
+    var need = Math.max(1, Math.ceil(target / cap));
+    markVerdict(state, true, 'تحويش ' + fmt(target), target, 'تحوش ' + fmt(cap) + ' من فاضلك.');
+    return out(state, 'ينفع توصل لـ' + fmt(target) + ' — تحوش ' + fmt(cap) + ' في الشهر، يعني ' + monthsWord(need) + '.', { pending: null });
   }
   function jameyaAdvice(state, held, p) {
     state.pending = null;
-    var d = state.data || {}, av = avgOf(d), inc = incomeOf(d), sp = round2(inc.income - av.avgExpense);
-    var share = held.share || 0, n = held.months || 0;
-    if (!av.months || inc.income <= 0) return out(state, 'لسه محتاج بيانات أكتر — سجّل دخلك ومصروفك شهر على الأقل وأنا أحسبها صح.', { pending: null });
-    var pct = Math.round((share / sp) * 100);
-    var msg = 'الـ' + fmt(share) + ' دول ' + pct + '٪ من فاضلك الشهري ' + fmt(sp) + '.';
-    if (share > sp) msg += ' ده أكبر من فاضلك — مش مرتاح لكده.';
-    else if (share > sp * 0.7) msg += ' ينفع بس هيضغط الشهر، وهيفضل معاك ' + fmt(round2(sp - share)) + '.';
-    else msg += ' ينفع، وهيفضل معاك ' + fmt(round2(sp - share)) + ' في الشهر.';
-    if (n) msg += ' وهتقبض ' + fmt(round2(share * n)) + ' بعد ' + n + ' شهر.';
+    var d = state.data || {}, pic = picture(d), cap = capacity(d);
+    var share = Number(held.share) || 0, n = Number(held.months) || 0;
+    if (pic.src === 'none') return out(state, 'محتاج أعرف دخلك الأول. دخلك في الشهر كام؟', { pending: null });
+    var pct = cap > 0 ? Math.round(share / cap * 100) : 100;
+    var msg;
+    if (share > cap) {
+      markVerdict(state, false, 'الجمعية ' + fmt(share), share, 'أكبر من فاضلك ' + fmt(cap) + '.');
+      msg = 'مش هينفع — الجمعية ' + fmt(share) + ' في الشهر وفاضلك ' + fmt(cap) + ' (' + breakdown(pic) + ').';
+    } else if (share > cap * 0.7) {
+      markVerdict(state, true, 'الجمعية ' + fmt(share), share, 'هتاخد ' + pct + '٪ من فاضلك ' + fmt(cap) + '.');
+      msg = 'ينفع بس هيضغط الشهر — الجمعية ' + fmt(share) + ' = ' + pct + '٪ من فاضلك ' + fmt(cap) + '، هيفضل معاك ' + fmt(round2(cap - share)) + '.';
+    } else {
+      markVerdict(state, true, 'الجمعية ' + fmt(share), share, 'هتاخد ' + pct + '٪ من فاضلك ' + fmt(cap) + '.');
+      msg = 'ينفع — الجمعية ' + fmt(share) + ' = ' + pct + '٪ من فاضلك ' + fmt(cap) + '، هيفضل معاك ' + fmt(round2(cap - share)) + ' في الشهر.';
+    }
+    if (n) msg += ' وهتقبض ' + fmt(round2(share * n)) + ' بعد ' + monthsWord(n) + '.';
     return out(state, msg, { pending: null });
   }
 
@@ -1327,11 +1545,12 @@
     return out(state, msg, {});
   }
   function queryLeft(state) {
-    var d = state.data || {}, l = leftOf(d);
+    var d = state.data || {}, l = leftOf(d), pic = picture(d);
+    if (pic.src === 'none') return out(state, 'مسجلتش دخل لسه، فمش عارف أقولك فاضل كام. دخلك في الشهر كام؟', {});
     var msg = 'فاضلك ' + fmt(l.left) + ' جنيه الشهر ده';
     if (d.daysLeft) msg += ' — يعني ' + fmt(round2(Math.max(0, l.left) / d.daysLeft)) + ' في اليوم لباقي ' + daysWord(d.daysLeft) + '.';
     else msg += '.';
-    if (l.usedAvg) msg += '\n(حسبتها بمتوسط دخلك — مسجلتش دخل الشهر ده.)';
+    msg += '\n' + sourceLine(pic);
     return out(state, msg, {});
   }
   function queryDebt(state) {
@@ -1357,8 +1576,9 @@
   /* «ازاي اوفر؟» من غير مبلغ: نصيحة من أرقامه هو */
   function saveHow(state) {
     state.pending = null;
-    var d = state.data || {}, sp = surplusOf(d);
-    if (sp <= 0) return out(state, 'متوسط مصروفك أكتر من دخلك، مفيش فاضل أحوش منه. نبدأ نقلل مصروف الأول؟', { pending: null });
+    var d = state.data || {}, pic = picture(d), sp = capacity(d);
+    if (pic.src === 'none') return out(state, 'محتاج أعرف دخلك الأول. دخلك في الشهر كام؟', { pending: null });
+    if (sp <= 0) return out(state, 'مش هينفع تحوش دلوقتي — مفيش فايض في الشهر (' + breakdown(pic) + '). نبدأ نقلل مصروف الأول؟', { pending: null });
     var put = round2(sp * 0.5);
     var months5 = Math.max(1, Math.ceil(5000 / put));
     var msg = 'فاضلك في الشهر حوالي ' + fmt(sp) + '. لو حطيت نصه — ' + fmt(put) + ' — يبقى 5٬000 في ' + monthsWord(months5) + '.';
@@ -1418,11 +1638,10 @@
         var buyThing = thingFor(s);
         if (s.amount) {
           var held = { price: s.amount, thing: buyThing };
-          var d = state.data || {}, av = avgOf(d), inc = incomeOf(d);
-          if (!av.months || inc.income <= 0) return ask(state, 'income', 'مسجل عندي مصاريف ومفيش دخل ولا تحويلات. دخلك في الشهر كام؟', held);
-          var spb = round2(inc.income - av.avgExpense);
-          if (spb <= 0) return ask(state, 'cash_or_installments', 'متوسط مصروفك أكتر من دخلك بـ' + fmt(-spb) + ' في الشهر، فمفيش فايض تحوش منه. تحب ' + payQ(buyThing), held);
-          return ask(state, 'cash_or_installments', incomeNote(incomeOf(state.data || {})) + 'تمام. ' + payQ(buyThing), held);
+          var d = state.data || {}, picB = picture(d);
+          var nmB = (buyThing && buyThing.word) ? defOf(buyThing.word) : '';
+          if (picB.src === 'none') return ask(state, 'income', 'عشان أحكم على ' + (nmB || 'الحاجة دي') + ' صح، محتاج أعرف دخلك. دخلك في الشهر كام؟', held);
+          return ask(state, 'cash_or_installments', (nmB ? nmB + ' بـ' + fmt(s.amount) + '. ' : 'تمام. ') + payQ(buyThing), held);
         }
         return ask(state, 'price', 'تمام. ' + priceQ(buyThing), { thing: buyThing });
       case 'scenario_jameya':
@@ -1449,7 +1668,7 @@
         if (!price) { nums.forEach(function (x) { if (x !== n && x > price) price = x; }); }
         if (!price) return ask(state, 'price', priceQ(thingFor(s)), { thing: thingFor(s) });
         var pay = round2(price / n), total = round2(pay * n), extra = round2(total - price);
-        var msg = 'أقساط ' + n + ' شهر: ' + fmt(pay) + ' في الشهر، والإجمالي ' + fmt(total) + '.';
+        var msg = 'أقساط ' + monthsWord(n) + ': ' + fmt(pay) + ' في الشهر، والإجمالي ' + fmt(total) + '.';
         if (extra > 0) msg += ' يعني ' + fmt(extra) + ' زيادة عن الكاش.';
         else msg += ' مفيش زيادة عن الكاش، بس الضغط اليومي أقل.';
         return out(state, msg, {});
@@ -1476,6 +1695,7 @@
     newState: newState, catFromText: catFromText, CATS: CATS, CAT_BY_ID: CAT_BY_ID, fmt: fmt,
     simOf: simOf, unsureOptions: unsureOptions, conceptsOf: conceptsOf,
     avgOf: avgOf, surplusOf: surplusOf, monthNow: monthNow, leftOf: leftOf, catTotal: catTotal,
+    picture: picture, capacity: capacity, realPrice: realPrice, bareAmount: bareAmount, sourceLine: sourceLine,
     _tokens: tokens, _fold: fold, _handle: handle
   };
 });
