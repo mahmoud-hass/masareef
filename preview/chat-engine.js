@@ -304,9 +304,9 @@
       return { intent: 'scenario_cash_vs_inst', slots: slots };
     }
     if (/(حاجات كتير|هصرف كتير|عايز اصرف كتير|مصاريف كتير الشهر)/.test(t)) return { intent: 'scenario_bulk', slots: slots };
+    if (/(اكتر|اكبر|اعلي).{0,12}(بند|حاجه|حاجة)|(بند|حاجه).{0,12}(اكتر|اكبر)|فلوسي (رايحه|بتروح)|بصرف عليها|بتصرف عليها|فلوسي بتتصرف فين/.test(t)) return { intent: 'query_biggest', slots: slots };
     if (/(احوش|اوفر|هدف|عايز اوصل لـ|عايز اجمع)/.test(t)) return { intent: 'scenario_save', slots: slots };
     if (/(لو |اقدر|هقدر|هشتري|اشتري(?!ت)|هجيب|اجيب|ناوي|محتاج اشتري|عايز اشتري|عايز اجيب)/.test(t)) return { intent: 'scenario_buy', slots: slots };
-    if (/(اكتر|اكبر|اعلي).{0,12}(بند|حاجه|حاجة)|(بند|حاجه).{0,12}(اكتر|اكبر)|فلوسي (رايحه|بتروح)|بصرف عليها|بتصرف عليها|فلوسي بتتصرف فين/.test(t)) return { intent: 'query_biggest', slots: slots };
     if (/(قارن|الفرق بين|اكتر من الشهر|اقل من الشهر|الشهر اللي فات)/.test(t)) return { intent: 'compare', slots: slots };
     /* ديون وسلف */
     if (/(استلفت|سلفت من|خدت سلفه)/.test(t)) return { intent: 'record_borrow', slots: slots };
@@ -791,10 +791,16 @@
         if (/(قسط|اقساط|تقسيط|بالتقسيط)/.test(tc)) { p.held.mode = 'inst'; return noFitAdvice(state, p.held, 'inst'); }
       }
       if (/(كاش|مره واحده|علي طول|علي بعضه|كله مره)/.test(tc)) { held.mode = 'cash'; p.held = held; return cashAdvice(state, held, p); }
-      if (/(قسط|اقساط|تقسيط|بالتقسيط)/.test(tc)) { held.mode = 'inst'; p.held = held; return ask(state, 'months', 'على كام شهر؟', held); }
+      if (/(قسط|اقساط|تقسيط|بالتقسيط)/.test(tc)) {
+        held.mode = 'inst'; p.held = held;
+        var mm0 = tc.match(/(\d+)\s*شهر/);
+        if (mm0 && Number(mm0[1]) > 0 && Number(mm0[1]) <= 60) { held.months = Number(mm0[1]); return instAdvice(state, held, p); }
+        return ask(state, 'months', 'على كام شهر؟', held);
+      }
       return null;
     }
     if (p.kind === 'months') {
+      if (/(كاش|مره واحده|علي طول|كله مره)/.test(normalise(text))) { held.mode = 'cash'; p.held = held; return cashAdvice(state, held, p); }
       var m = normalise(text).match(/(\d+)/);
       var n = m ? Number(m[1]) : (parseAmount(text).ok ? parseAmount(text).value : 0);
       if (n > 0 && n <= 60) { held.months = n; p.held = held; return instAdvice(state, held, p); }
@@ -810,7 +816,8 @@
         if (res && res.reply) res.reply = 'تمام، فهمتها: ' + pick.label + '.\n' + res.reply;
         return res;
       }
-      return ask(state, 'pick_intent', 'اختار ١ أو ٢ أو ٣.', p.held);
+      /* مش اختيار من القايمة: نسيبه يكمل كلامه عادي والسؤال يفضل معلّق */
+      return null;
     }
     if (p.kind === 'price') {
       amt = parseAmount(text);
@@ -1089,7 +1096,8 @@
     if (!best || best.v <= 0) return out(state, 'لسه مفيش مصاريف مسجلة الشهر ده.', {});
     var name = (CAT_BY_ID[best.id] && CAT_BY_ID[best.id].name) || best.id;
     var pct = total > 0 ? Math.round(best.v / total * 100) : 0;
-    return out(state, 'أكتر بند صرفت عليه ' + name + ': ' + fmt(best.v) + ' جنيه — ' + pct + '٪ من مصروف الشهر (' + fmt(total) + ').', {});
+    var cut = round2(best.v * 0.2);
+    return out(state, 'أكتر بند صرفت عليه ' + name + ': ' + fmt(best.v) + ' جنيه — ' + pct + '٪ من مصروف الشهر (' + fmt(total) + ').\nلو قللت ' + name + ' ٢٠٪ توفر حوالي ' + fmt(cut) + ' في الشهر.', {});
   }
   function compareMonths(state) {
     var d = state.data || {}, ms = monthsOf(d);
