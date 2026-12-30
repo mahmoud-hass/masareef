@@ -697,14 +697,13 @@
     return p;
   }
   function avgOf(data) { var p = picture(data); return { avgIncome: p.inc, avgExpense: p.exp, months: p.months }; }
-  /* سطر الحساب: بيثبت منين جت الأرقام اللي في الرد */
-  function sourceLine(p) {
+  /* منين جت الأرقام: دخل ومصروف بس — من غير ما نعيد النتيجة مرتين */
+  function breakdown(p) {
     if (!p || p.src === 'none') return '';
-    var t = p.src === 'month'
-      ? ('دخلك ' + fmt(p.inc) + ' ومصروفك ' + fmt(p.exp) + ' ' + p.label)
-      : (p.label + ': دخل ' + fmt(p.inc) + ' ومصروف ' + fmt(p.exp));
-    return 'الحساب: ' + t + ' = ' + (p.surplus < 0 ? 'ناقص ' + fmt(-p.surplus) : 'فاضل ' + fmt(p.surplus)) + '.';
+    var pre = p.src === 'month' ? '' : 'متوسط ';
+    return pre + 'دخل ' + fmt(p.inc) + ' ومصروف ' + fmt(p.exp);
   }
+  function sourceLine(p) { var b = breakdown(p); return b ? ('(' + b + '.)') : ''; }
   /* الفاضل المتاح فعلاً دلوقتي (بعد ديون الشهر) */
   function capacity(data) {
     var pic = picture(data), cur = monthNow(data);
@@ -1312,30 +1311,34 @@
   }
 
   /* ============ ١٢) المستشار ============ */
-  /* كل حكم هنا: كلمة «ينفع» أو «مش هينفع» الأول، وبعدها السبب بأرقام من بياناته.
-     ومفيش رقم من غير سطر الحساب بتاعه. */
+  /* الحكم: «ينفع» أو «مش هينفع» الأول، وبعده جملة واحدة بأرقامه.
+     الرقم اللي بيتقال مرة واحدة بس؛ تفصيل الدخل والمصروف بيروح للكارت أو لسؤال «ليه؟». */
+  function pricePhrase(nm, price) {
+    return nm ? (nm + ' بـ' + fmt(price)) : ('المبلغ ' + fmt(price));
+  }
   function cashAdvice(state, held, p) {
     var d = state.data || {}, pic = picture(d), price = Number(held.price) || 0;
     var nm = thingName(held), cap = capacity(d);
-    var label = nm || ('الـ' + fmt(price) + ' جنيه');
+    var label = nm || ('الـ' + fmt(price) + ' جنيه'), pr = pricePhrase(nm, price);
     if (pic.src === 'none') {
       return ask(state, 'income', 'عشان أحكم على ' + (nm || 'الحاجة دي') + '، محتاج أعرف دخلك في الشهر. دخلك كام؟', held);
     }
     if (cap <= 0 || price > cap) {
       var gap = round2(price - cap);
       markVerdict(state, false, label, price,
-        'فاضلك الشهر ' + fmt(cap) + ' والمبلغ ' + fmt(price) + (cap > 0 ? ' — ناقص ' + fmt(gap) : ' — مفيش فايض.'));
-      var msgB = 'مش هينفع ' + label + ' كاش دلوقتي. ' + sourceLine(pic) +
-        ' ' + (nm || 'المبلغ') + ' بـ' + fmt(price) + ' وفاضلك ' + fmt(cap) + (cap > 0 ? '، ناقص ' + fmt(gap) : '') + '.';
+        'فاضلك ' + fmt(cap) + ' من ' + breakdown(pic) + (cap > 0 ? ' — ناقص ' + fmt(gap) + '.' : ' — مفيش فايض.'));
+      var msgB = 'مش هينفع تدفع ' + label + ' كاش دلوقتي — ' +
+        (cap > 0 ? ('فاضل من الشهر ' + fmt(cap) + ' و' + pr + '، ناقص ' + fmt(gap) + '.') : ('مفيش فايض في الشهر: ' + breakdown(pic) + '.')) +
+        (cap <= 0 ? ' محتاج تقلل مصروفك ' + fmt(round2(price - cap)) + ' عشان تجيبها.' : '');
       var rpB = realPrice(d, price);
       if (rpB) msgB += '\n' + rpB;
       return out(state, msgB, { pending: null });
     }
     var leftAfter = round2(cap - price);
-    markVerdict(state, true, label, price, 'فاضلك الشهر ' + fmt(cap) + ' والمبلغ ' + fmt(price) + '.');
-    var msg = 'ينفع ' + label + ' كاش. ' + sourceLine(pic) +
-      ' ' + (nm || 'المبلغ') + ' بـ' + fmt(price) + '، ' +
-      (leftAfter > 0 ? ('وهيفضل معاك ' + fmt(leftAfter) + '.') : 'وهياخد فاضلك كله — يفضل إنك تستنى الشهر الجاي.');
+    markVerdict(state, true, label, price,
+      'فاضلك ' + fmt(cap) + ' من ' + breakdown(pic) + ' — ' + pr + '، ' + (leftAfter > 0 ? 'يفضل ' + fmt(leftAfter) + '.' : 'هياخد الفاضل كله.'));
+    var msg = 'ينفع تدفع ' + label + ' كاش — ' + pr + ' وفاضل من الشهر ' + fmt(cap) + '، ' +
+      (leftAfter > 0 ? ('هيفضل معاك ' + fmt(leftAfter) + '.') : 'هياخد الفاضل كله، يفضل تستنى الشهر الجاي.');
     var rp = realPrice(d, price);
     if (rp) msg += '\n' + rp;
     state.lastCalc = { kind: 'cash', price: price, surplus: cap, need: 1, thing: held.thing };
@@ -1345,16 +1348,16 @@
     state.pending = null;
     var d = state.data || {}, pic = picture(d), price = Number(held.price) || 0;
     var nm = thingName(held), cap = capacity(d);
-    var label = nm || ('الـ' + fmt(price) + ' جنيه');
+    var label = nm || ('الـ' + fmt(price) + ' جنيه'), pr = pricePhrase(nm, price);
     markVerdict(state, false, label, price,
-      cap > 0 ? ('فاضلك ' + fmt(cap) + ' والمبلغ ' + fmt(price) + '.') : 'مفيش فايض في الشهر.');
-    var msg = 'مش هينفع ' + label + ' دلوقتي. ' + sourceLine(pic);
+      cap > 0 ? ('فاضلك ' + fmt(cap) + ' من ' + breakdown(pic) + ' — ناقص ' + fmt(round2(price - cap)) + '.')
+              : ('مفيش فايض في الشهر: ' + breakdown(pic) + '.'));
+    var msg = 'مش هينفع تدفع ' + label + ' دلوقتي — ' +
+      (cap > 0 ? ('فاضل من الشهر ' + fmt(cap) + ' و' + pr + '، ناقص ' + fmt(round2(price - cap)) + '.')
+               : ('مفيش فايض في الشهر (' + breakdown(pic) + ').'));
     if (mode === 'inst') {
       var n = Number(held.months) || 12, pay = round2(price / n);
-      var needCut = round2(pay - Math.max(0, cap));
-      msg += ' ولو أقساط على ' + n + ' شهر، القسط ' + fmt(pay) + ' في الشهر — يعني محتاج تقلل مصروفك ' + fmt(needCut) + ' كل شهر عشان تمشي.';
-    } else {
-      msg += ' محتاج ' + fmt(round2(price - Math.max(0, cap))) + ' زيادة عن فاضلك عشان تجيبها.';
+      msg += ' ولو أقساط على ' + n + ' شهر، القسط ' + fmt(pay) + ' — يعني محتاج تقلل مصروفك ' + fmt(round2(pay - Math.max(0, cap))) + ' كل شهر.';
     }
     var rpN = realPrice(d, price);
     if (rpN) msg += '\n' + rpN;
@@ -1367,18 +1370,18 @@
     var label = nm || ('الـ' + fmt(price) + ' جنيه');
     if (pic.src === 'none') return out(state, 'محتاج أعرف دخلك عشان أحسبها صح. دخلك في الشهر كام؟', { pending: null });
     if (cap <= 0) {
-      markVerdict(state, false, label, price, 'مفيش فايض تحوش منه: ' + sourceLine(pic));
-      return out(state, 'مش هينفع تحوش ' + fmt(price) + ' لـ' + (nm || 'الحاجة دي') + '. ' + sourceLine(pic), { pending: null });
+      markVerdict(state, false, label, price, 'مفيش فايض تحوش منه: ' + breakdown(pic) + '.');
+      return out(state, 'مش هينفع تحوش ' + fmt(price) + ' لـ' + (nm || 'الحاجة دي') + ' — مفيش فايض في الشهر (' + breakdown(pic) + ').', { pending: null });
     }
     var need = Math.max(1, Math.ceil(price / cap));
     var per = want > 0 ? round2(price / want) : 0;
     state.lastCalc = { kind: 'save', target: price, surplus: cap, need: need };
     if (want > 0 && per > cap) {
       markVerdict(state, false, label, price, 'محتاج تحوش ' + fmt(per) + ' في الشهر وفاضلك ' + fmt(cap) + '.');
-      return out(state, 'مش هينفع ' + label + ' في ' + want + ' شهر: محتاج تحوش ' + fmt(per) + ' في الشهر، وفاضلك ' + fmt(cap) + '. أسرع حاجة تقدر عليها ' + monthsWord(need) + '. ' + sourceLine(pic), { pending: null });
+      return out(state, 'مش هينفع ' + label + ' في ' + want + ' شهر — محتاج تحوش ' + fmt(per) + ' وفاضلك ' + fmt(cap) + '. أسرع حاجة تقدر عليها ' + monthsWord(need) + '.', { pending: null });
     }
-    markVerdict(state, true, label, price, 'تحوش ' + fmt(per) + ' في الشهر من فاضل ' + fmt(cap) + '.');
-    return out(state, 'ينفع ' + label + ' في ' + want + ' شهر: تحوش ' + fmt(per) + ' في الشهر، وهيفضل معاك ' + fmt(round2(cap - per)) + '. ' + sourceLine(pic), { pending: null });
+    markVerdict(state, true, label, price, 'تحوش ' + fmt(per) + ' من فاضل ' + fmt(cap) + '.');
+    return out(state, 'ينفع ' + label + ' في ' + want + ' شهر — تحوش ' + fmt(per) + ' في الشهر من فاضل ' + fmt(cap) + '، وهيفضل معاك ' + fmt(round2(cap - per)) + '.', { pending: null });
   }
   function instAdvice(state, held, p) {
     state.pending = null;
@@ -1389,38 +1392,32 @@
     var pay = round2(price / n), total = round2(pay * n);
     var base = cap > 0 ? cap : 0;
     var pct = base > 0 ? Math.round(pay / base * 100) : 100;
-    var head = label + ' أقساط ' + n + ' شهر: القسط ' + fmt(pay) + '، وإجمالي ' + fmt(total) + '.';
     if (base <= 0 || pct > 70) {
-      var whyB = pay > base
-        ? ('القسط ' + fmt(pay) + ' وفاضلك ' + fmt(base) + ' — أكبر من فاضلك كله.')
-        : ('القسط ' + fmt(pay) + ' وفاضلك ' + fmt(base) + ' — ' + pct + '٪ منه.');
-      markVerdict(state, false, label, price, whyB);
-      var msgB2 = pay > base
-        ? ('مش هينفع ' + head + ' القسط لوحده أكبر من فاضلك (' + fmt(base) + '). ')
-        : ('مش هينفع ' + head + ' القسط لوحده هياخد ' + pct + '٪ من فاضلك (' + fmt(base) + '). ');
-      return out(state, msgB2 + sourceLine(pic) + ' محتاج تقلل مصروفك ' + fmt(round2(pay - base)) + ' في الشهر عشان تمشي.', { pending: null });
+      var big = pay > base;
+      markVerdict(state, false, label, price,
+        'القسط ' + fmt(pay) + ' وفاضلك ' + fmt(base) + (big ? ' — القسط أكبر من الفاضل.' : ' — ' + pct + '٪ منه.'));
+      return out(state, 'مش هينفع ' + label + ' أقساط ' + n + ' شهر — القسط ' + fmt(pay) + ' و' + (big ? ('فاضل الشهر ' + fmt(base) + '، القسط أكبر من الفاضل كله.') : ('فاضل الشهر ' + fmt(base) + '، القسط لوحده ' + pct + '٪ منه.')) + ' محتاج تقلل مصروفك ' + fmt(round2(pay - base)) + ' في الشهر.', { pending: null });
     }
+    var head = 'القسط ' + fmt(pay) + ' من فاضل ' + fmt(base) + ' (' + pct + '٪)، وهيفضل معاك ' + fmt(round2(base - pay)) + '.';
     if (pct > 35) {
       markVerdict(state, true, label, price, 'القسط ' + fmt(pay) + ' = ' + pct + '٪ من فاضلك ' + fmt(base) + '.');
-      return out(state, 'ينفع، بس هيضغط الشهر. ' + head + ' القسط ' + pct + '٪ من فاضلك (' + fmt(base) + ')، وهيفضل معاك ' + fmt(round2(base - pay)) + '. ' + sourceLine(pic), { pending: null });
+      return out(state, 'ينفع، بس هيضغط الشهر — ' + label + ' أقساط ' + n + ' شهر: ' + head, { pending: null });
     }
     markVerdict(state, true, label, price, 'القسط ' + fmt(pay) + ' = ' + pct + '٪ من فاضلك ' + fmt(base) + '.');
-    return out(state, 'ينفع ' + head + ' القسط ' + pct + '٪ من فاضلك (' + fmt(base) + ')، وهيفضل معاك ' + fmt(round2(base - pay)) + ' في الشهر. ' + sourceLine(pic), { pending: null });
+    return out(state, 'ينفع ' + label + ' أقساط ' + n + ' شهر — إجمالي ' + fmt(total) + '، ' + head, { pending: null });
   }
   function bulkAdvice(state, held, p) {
     state.pending = null;
     var d = state.data || {}, l = leftOf(d), total = Number(held.total) || 0;
     state.lastCalc = { kind: 'bulk', total: total, left: l };
     if (!avgOf(d).months) return out(state, 'لسه معنديش مصروف مسجل كفاية. سجّل كام عملية وأنا أحسبها.', { pending: null });
-    var msg = 'فاضل الشهر ' + fmt(l.left) + (d.daysLeft ? ' ولسه ' + daysWord(d.daysLeft) + '.' : '.');
     if (total > l.left) {
       markVerdict(state, false, 'مصاريف ' + fmt(total), total, 'فاضل الشهر ' + fmt(l.left) + ' والمبلغ ' + fmt(total) + '.');
-      msg = 'مش هينفع تصرف ' + fmt(total) + ' كله. ' + msg + ' ناقص ' + fmt(round2(total - l.left)) + '.';
-    } else {
-      markVerdict(state, true, 'مصاريف ' + fmt(total), total, 'فاضل الشهر ' + fmt(l.left) + '.');
-      msg = 'ينفع تصرف ' + fmt(total) + '. ' + msg + ' هيفضل معاك ' + fmt(round2(l.left - total)) + '.';
+      return out(state, 'مش هينفع تصرف ' + fmt(total) + ' كله — فاضل الشهر ' + fmt(l.left) + '، ناقص ' + fmt(round2(total - l.left)) + '.', { pending: null });
     }
-    if (d.daysLeft && l.left > total) msg += ' يعني ' + fmt(round2((l.left - total) / d.daysLeft)) + ' في اليوم لباقي الشهر.';
+    markVerdict(state, true, 'مصاريف ' + fmt(total), total, 'فاضل الشهر ' + fmt(l.left) + ' والمبلغ ' + fmt(total) + '.');
+    var msg = 'ينفع تصرف ' + fmt(total) + ' — فاضل الشهر ' + fmt(l.left) + '، وهيفضل معاك ' + fmt(round2(l.left - total)) + '.';
+    if (d.daysLeft) msg += ' يعني ' + fmt(round2((l.left - total) / d.daysLeft)) + ' في اليوم لباقي ' + daysWord(d.daysLeft) + '.';
     return out(state, msg, { pending: null });
   }
   function saveAdvice(state, held, p) {
@@ -1429,12 +1426,12 @@
     var target = Number(held.target) || 0;
     if (pic.src === 'none') return out(state, 'محتاج أعرف دخلك الأول. دخلك في الشهر كام؟', { pending: null });
     if (cap <= 0) {
-      markVerdict(state, false, 'تحويش ' + fmt(target), target, 'مفيش فايض في الشهر.');
-      return out(state, 'مش هينفع تحوش ' + fmt(target) + ' دلوقتي. ' + sourceLine(pic) + ' نبدأ نقلل مصروف الأول؟', { pending: null });
+      markVerdict(state, false, 'تحويش ' + fmt(target), target, 'مفيش فايض في الشهر: ' + breakdown(pic) + '.');
+      return out(state, 'مش هينفع تحوش ' + fmt(target) + ' دلوقتي — مفيش فايض في الشهر (' + breakdown(pic) + ').', { pending: null });
     }
     var need = Math.max(1, Math.ceil(target / cap));
-    markVerdict(state, true, 'تحويش ' + fmt(target), target, 'تحوش ' + fmt(cap) + ' في الشهر من فاضلك.');
-    return out(state, 'ينفع توصل لـ' + fmt(target) + ': محتاج تحوش ' + fmt(cap) + ' في الشهر — يعني ' + monthsWord(need) + '. ' + sourceLine(pic), { pending: null });
+    markVerdict(state, true, 'تحويش ' + fmt(target), target, 'تحوش ' + fmt(cap) + ' من فاضلك.');
+    return out(state, 'ينفع توصل لـ' + fmt(target) + ' — تحوش ' + fmt(cap) + ' في الشهر، يعني ' + monthsWord(need) + '.', { pending: null });
   }
   function jameyaAdvice(state, held, p) {
     state.pending = null;
@@ -1442,16 +1439,16 @@
     var share = Number(held.share) || 0, n = Number(held.months) || 0;
     if (pic.src === 'none') return out(state, 'محتاج أعرف دخلك الأول. دخلك في الشهر كام؟', { pending: null });
     var pct = cap > 0 ? Math.round(share / cap * 100) : 100;
-    var msg = 'الجمعية ' + fmt(share) + ' في الشهر = ' + pct + '٪ من فاضلك (' + fmt(cap) + ').';
+    var msg;
     if (share > cap) {
       markVerdict(state, false, 'الجمعية ' + fmt(share), share, 'أكبر من فاضلك ' + fmt(cap) + '.');
-      msg = 'مش هينفع. ' + msg + ' ' + sourceLine(pic);
+      msg = 'مش هينفع — الجمعية ' + fmt(share) + ' في الشهر وفاضلك ' + fmt(cap) + ' (' + breakdown(pic) + ').';
     } else if (share > cap * 0.7) {
       markVerdict(state, true, 'الجمعية ' + fmt(share), share, 'هتاخد ' + pct + '٪ من فاضلك ' + fmt(cap) + '.');
-      msg = 'ينفع بس هيضغط الشهر. ' + msg + ' هيفضل معاك ' + fmt(round2(cap - share)) + '.';
+      msg = 'ينفع بس هيضغط الشهر — الجمعية ' + fmt(share) + ' = ' + pct + '٪ من فاضلك ' + fmt(cap) + '، هيفضل معاك ' + fmt(round2(cap - share)) + '.';
     } else {
       markVerdict(state, true, 'الجمعية ' + fmt(share), share, 'هتاخد ' + pct + '٪ من فاضلك ' + fmt(cap) + '.');
-      msg = 'ينفع. ' + msg + ' هيفضل معاك ' + fmt(round2(cap - share)) + ' في الشهر.';
+      msg = 'ينفع — الجمعية ' + fmt(share) + ' = ' + pct + '٪ من فاضلك ' + fmt(cap) + '، هيفضل معاك ' + fmt(round2(cap - share)) + ' في الشهر.';
     }
     if (n) msg += ' وهتقبض ' + fmt(round2(share * n)) + ' بعد ' + n + ' شهر.';
     return out(state, msg, { pending: null });
@@ -1581,7 +1578,7 @@
     state.pending = null;
     var d = state.data || {}, pic = picture(d), sp = capacity(d);
     if (pic.src === 'none') return out(state, 'محتاج أعرف دخلك الأول. دخلك في الشهر كام؟', { pending: null });
-    if (sp <= 0) return out(state, 'مش هينفع تحوش دلوقتي. ' + sourceLine(pic) + ' نبدأ نقلل مصروف الأول؟', { pending: null });
+    if (sp <= 0) return out(state, 'مش هينفع تحوش دلوقتي — مفيش فايض في الشهر (' + breakdown(pic) + '). نبدأ نقلل مصروف الأول؟', { pending: null });
     var put = round2(sp * 0.5);
     var months5 = Math.max(1, Math.ceil(5000 / put));
     var msg = 'فاضلك في الشهر حوالي ' + fmt(sp) + '. لو حطيت نصه — ' + fmt(put) + ' — يبقى 5٬000 في ' + monthsWord(months5) + '.';

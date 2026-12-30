@@ -312,6 +312,7 @@ h1,h2,h3,p{margin:0}
 .rp{margin-top:8px;font-size:12.5px;color:var(--ink-2);line-height:1.75;background:#F7F7F9;border-radius:14px;padding:10px 12px;font-weight:600}
 .tx-ico.saved{background:var(--green-soft);color:var(--green)}
 .saved-amt{color:var(--green);font-weight:800;font-size:15px;direction:ltr;text-align:left;flex:0 0 auto}
+.ro{font-size:15px;font-weight:700;color:var(--ink);padding:6px 0}
 .fgroup{font-size:13px;font-weight:800;color:var(--ink-2);padding:10px 4px 4px}
 .sec-head .sub{font-size:12.5px;color:var(--ink-3);font-weight:700}
 .msg-raw{align-self:flex-start;max-width:92%;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.5;color:var(--ink-3);direction:ltr;text-align:left;padding:4px 8px;background:#F4F4F6;border-radius:10px;word-break:break-all}
@@ -332,6 +333,14 @@ function fmt(n) {
   return v.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 function money(n) { return fmt(n) + ' جنيه'; }
+/* العد بالعربي: ١ / ٢ / ٣-١٠ جمع / ١١+ مفرد */
+function pl(n, one, two, few, many) {
+  n = Number(n) || 0;
+  if (n === 1) return one;
+  if (n === 2) return two;
+  if (n >= 3 && n <= 10) return n + ' ' + few;
+  return n + ' ' + many;
+}
 /* الشات بقى محلي بالكامل: مفيش مفتاح ولا شبكة ولا موديل. */
 
 /* عرض الأرقام الكبيرة: مخفي أول ما التطبيق يفتح، وبيفضل ظاهر للجلسة بس (مش محفوظ) */
@@ -346,8 +355,8 @@ function monthLabel(ym) { const [y, m] = ym.split('-').map(Number); return MONTH
 function dayLabel(s) {
   const today = new Date(), d = parseYmd(s);
   const diff = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - d) / 86400000);
-  if (diff === 0) return 'اليوم';
-  if (diff === 1) return 'أمس';
+  if (diff === 0) return 'النهاردة';
+  if (diff === 1) return 'امبارح';
   if (diff === 2) return 'أول امبارح';
   return d.getDate() + ' ' + MONTHS[d.getMonth()];
 }
@@ -975,9 +984,9 @@ function saidNoBlock() {
   const list = saidNoList().filter(x => ymOf(x.d) === ym);
   if (!list.length) return `<div class="soft-line">«قلت لها لأ» — لسه مفيش حاجة رفضتها الشهر ده.</div>`;
   const total = list.reduce((a, x) => a + (Number(x.amount) || 0), 0);
-  return `<div class="sec-head"><h2>قلت لها لأ</h2><span class="sub">${list.length} حاجة · ${fmt(total)} جنيه فضلت في جيبك</span></div>
+  return `<div class="sec-head"><h2>قلت لها لأ</h2><span class="sub">${pl(list.length, 'حاجة واحدة', 'حاجتين', 'حاجات', 'حاجة')} · ${fmt(total)} جنيه فضلت في جيبك</span></div>
   <div class="card list">
-    ${list.map(x => `<div class="tx">
+    ${list.map(x => `<div class="tx" data-act="saidNo" data-id="${esc(x.id)}">
       <div class="tx-ico saved">${I.x}</div>
       <div class="tx-main"><div class="tx-name">${esc(x.name)}</div><div class="tx-sub wrap">${esc(x.reason || 'رفضتها')} · ${dayLabel(x.d)}</div></div>
       <div class="saved-amt"><span class="num">${fmt(x.amount)}</span></div>
@@ -1041,7 +1050,7 @@ function forgotBlock() {
     return `<div class="tx">
       <div class="tx-ico">${I.hand}</div>
       <div class="tx-main"><div class="tx-name">${esc(x.name)}</div>
-        <div class="tx-sub wrap">${x.note ? esc(x.note) + ' · ' : ''}${daysAgoWord(age)}${age > 30 ? '<br><b class="tag red">عدّى عليه ' + age + ' يوم</b>' : ''}</div></div>
+        <div class="tx-sub wrap">${x.note ? esc(x.note) : ''}${age > 30 ? (x.note ? '<br>' : '') + '<b class="tag red">عدّى عليه ' + pl(age, 'يوم', 'يومين', 'أيام', 'يوم') + '</b>' : (x.note ? ' · ' : '') + daysAgoWord(age)}</div></div>
       <div class="tx-amt ${x.kind === 'owed' ? 'saved-amt' : 'out'}"><span class="num">${fmt(x.amount)}</span></div>
       ${x.auto ? '' : `<button class="mini" data-act="forgotDel" data-id="${esc(x.id)}">${I.trash}</button>`}
     </div>`;
@@ -1050,6 +1059,21 @@ function forgotBlock() {
     ${owed.length ? `<div class="fgroup">ليك <b class="num">${fmt(tOwed)}</b></div>` + owed.map(row).join('') : ''}
     ${owe.length ? `<div class="fgroup">عليك <b class="num">${fmt(tOwe)}</b></div>` + owe.map(row).join('') : ''}
   </div>`;
+}
+function openSaidNo(id) {
+  const x = saidNoList().filter(y => y.id === id)[0];
+  if (!x) return;
+  openSheet(`
+    <div class="sheet-head"><button class="x" data-act="closeSheet">${I.back}</button><h3>قلت لها لأ</h3><div class="sp"></div></div>
+    <div class="form">
+      <div class="f-row"><label>الحاجة</label><div class="ro">${esc(x.name)}</div></div>
+      <div class="f-row two">
+        <div><label>المبلغ (جنيه)</label><div class="ro num">${fmt(x.amount)}</div></div>
+        <div><label>التاريخ</label><div class="ro">${dayLabel(x.d)}</div></div>
+      </div>
+      <div class="f-row"><label>سبب الرفض</label><div class="ro">${esc(x.reason || 'مفيش سبب مسجل')}</div></div>
+      <button class="mini" style="width:100%;margin-top:10px;color:var(--red)" data-act="saidNoDel" data-id="${esc(x.id)}">امسحها من القايمة</button>
+    </div>`);
 }
 function openForgotForm() {
   openSheet(`
@@ -1118,7 +1142,7 @@ function viewHome() {
          <div class="rest ${rest < 0 ? 'neg' : ''}">${rest < 0 ? 'عديت بـ ' + bigNum(-rest) : 'متبقي ' + bigNum(rest)} جنيه</div>
          <div class="pct"><span class="num">${pct}%</span> من الميزانية</div>
        </div>
-       ${rest > 0 ? `<div class="small" style="margin-top:10px;text-align:center">يعني <b style="color:var(--green)">${bigNum(Math.round(perDay))} جنيه</b> في اليوم لآخر الشهر (فاضل ${daysLeft} يوم)</div>` : ''}`
+       ${rest > 0 ? `<div class="small" style="margin-top:10px;text-align:center">يعني <b style="color:var(--green)">${bigNum(Math.round(perDay))} جنيه</b> في اليوم لآخر الشهر (فاضل ${pl(daysLeft, 'يوم', 'يومين', 'أيام', 'يوم')})</div>` : ''}`
     : `<div class="hero-top">
          <div class="hero-label">صرفت في ${MONTHS[now.getMonth()]}</div>
          <button class="pill" data-act="settings" style="background:var(--green-soft);color:var(--green);font-weight:700">حدد الميزانية</button>
@@ -3038,6 +3062,14 @@ ROOT.addEventListener('click', async ev => {
     case 'toggleShow': SHOW = !SHOW; render(); break;
     case 'duePaid': if (el.getAttribute('data-kind') === 'debt') payDebtNow(el.getAttribute('data-id')); else payBillNow(el.getAttribute('data-id')); break;
     case 'dueSnooze': snoozeBill(el.getAttribute('data-id')); break;
+    case 'saidNo': openSaidNo(el.getAttribute('data-id')); break;
+    case 'saidNoDel': {
+      const id = el.getAttribute('data-id');
+      if (!(await askConfirm('تمسحها من «قلت لها لأ»؟'))) return;
+      S.saidNo = (Array.isArray(S.saidNo) ? S.saidNo : []).filter(x => x.id !== id);
+      save(); closeSheet(); render(); toast('اتشالت');
+      break;
+    }
     case 'forgotNew': openForgotForm(); break;
     case 'forgotSave': saveForgot(); break;
     case 'forgotDel': {
