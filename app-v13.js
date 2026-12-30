@@ -1272,11 +1272,18 @@ function viewLog() {
   </div>
   ${cats.length ? `<div class="card" style="margin-top:16px">
     <div class="card-title" style="margin-bottom:16px">التصنيفات</div>
-    ${cats.map(c => `<div class="catrow">
+    ${cats.map(c => {
+      const hs = catCapState(c.k, c.v);
+      return `<div class="catrow${hs && hs.over ? ' over' : ''}">
       <div class="catrow-top"><div class="catrow-name">${catOf(c.k).name}</div><div class="catrow-pct"><span class="num">${c.pct}%</span></div></div>
-      <div class="bar"><i style="width:${Math.max(3, c.pct)}%"></i></div>
-      <div class="small" style="margin-top:6px">${fmt(c.v)} جنيه</div>
-    </div>`).join('')}
+      <div class="bar"><i style="width:${Math.max(3, c.pct)}%;${hs && hs.over ? 'background:var(--red)' : ''}"></i></div>
+      <div class="small" style="margin-top:6px">${fmt(c.v)} جنيه${hs
+        ? (hs.over
+          ? ` من ${fmt(hs.lim)} · <b style="color:var(--red)">عدّى سقفه بـ${fmt(c.v - hs.lim)}</b>`
+          : ` من ${fmt(hs.lim)} · فاضل ${fmt(hs.left)}`)
+        : ''}</div>
+    </div>`;
+    }).join('')}
   </div>` : ''}
   ${delta}
   ${big.length > 1 ? `<div class="card">
@@ -1638,6 +1645,19 @@ function viewReports() {
     }).join('') : `<div class="small">مفيش مصاريف مسجلة الشهر ده.</div>`}
   </div>
   <div class="card">
+    <div class="card-title">سقوف عدت في شهور فاتت</div>
+    <div class="card-sub">كل شهر محسوب بالسقف اللي كان وقتها</div>
+    ${(() => {
+      const hist = capHistory(6);
+      return hist.length
+        ? hist.map(h => `<div class="rep-row">
+            <div class="r-name">في ${monthLabel(h.ym)} صرفت فوق حد ${esc(h.name)}<div class="small" style="margin-top:2px">${fmt(h.total)} من ${fmt(h.lim)}</div></div>
+            <div class="r-val"><span class="num" style="color:var(--red)">+${fmt(h.over)}</span></div>
+          </div>`).join('')
+        : `<div class="small">مفيش شهور عدت فيها سقف.</div>`;
+    })()}
+  </div>
+  <div class="card">
     <div class="card-title">أكبر 3 تغييرات</div>
     <div class="card-sub">كل تصنيف مقارن بمتوسطه في آخر 3 شهور</div>
     ${chg.length ? chg.map(c => {
@@ -1875,6 +1895,42 @@ async function cloudPullNow() {
 /* سقوف البنود: بتتحفظ جوه settings.catBudgets — زيادة على البيانات القديمة، مش تغيير فيها.
    أي بند مفيهوش سقف بيتعامل زي الأول بالظبط. */
 function catCap(id) { const b = S.settings.catBudgets || {}; return Number(b[id]) || 0; }
+
+/* تاريخ السقوف: كل تغيير بيتسجل بتاريخه، والشهر القديم بيتحاسب بسقفه وقتها.
+   تخزين زيادة على البيانات القديمة — الشكل والمفتاح زي ما هما. */
+function capLog() { return Array.isArray(S.settings.catCapLog) ? S.settings.catCapLog : []; }
+function capLogPush(id, v) {
+  const log = capLog().slice();
+  const mine = log.filter(e => e && e.id === id).sort((a, b) => (a.d < b.d ? -1 : 1));
+  const last = mine[mine.length - 1];
+  const val = Math.round(Number(v) || 0);
+  if (last && Number(last.v) === val) return;
+  log.push({ d: ymd(new Date()), id: id, v: val });
+  S.settings.catCapLog = log.slice(-500);
+}
+/* السقف اللي كان ساري في الشهر ده */
+function capAt(id, ym) {
+  const all = capLog().filter(e => e && e.id === id).sort((a, b) => (a.d < b.d ? -1 : 1));
+  if (!all.length) return catCap(id);          /* مفيش تاريخ: بنستخدم الحالي */
+  const end = ym + '-31';
+  const upto = all.filter(e => String(e.d || '') <= end);
+  if (!upto.length) return 0;                  /* السقف اتحدد بعد الشهر ده */
+  return Number(upto[upto.length - 1].v) || 0;
+}
+/* شهور فاتت عدّت سقوفها */
+function capHistory(monthsBack) {
+  const out = [], cur = ymd(new Date()).slice(0, 7), n = monthsBack || 6;
+  for (let i = 1; i <= n; i++) {
+    const ym = addMonths(cur, -i), m = ENGINE.month(ym);
+    if (!m || !m.spent) continue;
+    ENGINE.categories(ym).list.forEach(c => {
+      const lim = capAt(c.key, ym);
+      if (lim > 0 && c.total > lim) out.push({ ym: ym, name: catOf(c.key).name, over: r2(c.total - lim), total: r2(c.total), lim: lim });
+    });
+  }
+  out.sort((a, b) => (a.ym === b.ym ? b.over - a.over : (a.ym < b.ym ? 1 : -1)));
+  return out;
+}
 function catCapState(id, spent) {
   const lim = catCap(id);
   if (!lim) return null;
@@ -1926,6 +1982,12 @@ function saveCatCaps() {
     const id = el.getAttribute('data-id');
     const v = Number(String(el.value || '').replace(/[^\d.]/g, ''));
     if (id && v > 0) obj[id] = Math.round(v);
+  });
+  const oldCaps = S.settings.catBudgets || {};
+  const ids = Object.keys(Object.assign({}, oldCaps, obj));
+  ids.forEach(id => {
+    const before = Number(oldCaps[id]) || 0, after = Number(obj[id]) || 0;
+    if (before !== after) capLogPush(id, after);
   });
   S.settings.catBudgets = obj;
   save();
@@ -2859,4 +2921,3 @@ if (!hadLocal) {
 
 return { render: render, answer: answer, classify: classify, engine: ENGINE, backup: backupPayload, migrate: migrate, cats: function () { return CATS; }, resetCtx: function () { CTX = { intent: null, cat: null, scope: null, amount: null }; S.ctx = CTX; }, askTurn: function (q) { return answer(q); }, destroy: function () { ROOT.innerHTML = ''; } };
 }
-
