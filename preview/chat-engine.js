@@ -180,6 +180,11 @@
       }
     }
     if (!hits.length) return null;
+    /* «التليفون الجديد» شراء جهاز، مش فاتورة */
+    var nt = normalise(text);
+    if (/(جديد|جديده|زيرو)/.test(nt) && /(تليفون|موبايل|لابتوب|شاشه|تلاجه|غساله)/.test(nt)) {
+      for (var z = 0; z < hits.length; z++) if (hits[z].id === 'bills') { hits[z].id = 'shop'; }
+    }
     /* البند الأقرب للمبلغ هو المقصود؛ ولو مفيش مبلغ، أول بند مذكور */
     var h = hits[0];
     var pool = hits.filter(function (x) { return x.id !== 'home'; });
@@ -381,18 +386,107 @@
   function memSave(a) { try { if (MEM) MEM.set(a.slice(-MEM_MAX)); } catch (e) {} }
   function memCount() { return memAll().length; }
   function memForget() { memSave([]); return 0; }
+  /* كلمات مش بتفرق في المعنى */
+  var STOP = {
+    'من': 1, 'في': 1, 'علي': 1, 'عن': 1, 'ان': 1, 'انا': 1, 'انت': 1, 'هو': 1, 'هي': 1,
+    'كان': 1, 'كانت': 1, 'يا': 1, 'يعني': 1, 'ال': 1, 'و': 1, 'او': 1, 'ب': 1, 'ل': 1,
+    'ده': 1, 'دي': 1, 'دا': 1, 'الي': 1, 'مع': 1, 'كل': 1, 'بعد': 1, 'قبل': 1, 'بس': 1,
+    'عشان': 1, 'لو': 1, 'ما': 1, 'هنا': 1, 'فيه': 1, 'بقا': 1, 'كده': 1, 'تاني': 1,
+    'عليا': 0, 'ليا': 0, 'ولا': 1, 'ايه': 0
+  };
+  /* مفاهيم: كلمات مختلفة بنفس المعنى تتحوّل لنفس الرمز */
+  var CONCEPT = [
+    ['SPEND', /(صرفت|دفعت|دفع|اكلت|شربت|كلفني|جبت|اشتريت|شريت|ركبت|اتعشيت|اتغديت|اتفطرت|سددت|خلصت|شحنت|صلحت|غسلت|حولت)/],
+    ['PLAN', /(هصرف|هشتري|هجيب|هحول|هقدر|اقدر|ينفع|بفكر|ناوي|محتاج اشتري|عايز اصرف|عايز اشتري|عايز اجيب|عايز اسافر)/],
+    ['SAVE', /(اوفر|احوش|اجمع|حوش|توفير|اوصل لـ)/],
+    ['DEBT_OWE', /(ديون|دين|مديون|عليا فلوس|عليا ديون|عليا)/],
+    ['DEBT_OWED', /((^|\s)ليا فلوس|عند الناس|مستحق|ليا عند)/],
+    ['INCOME', /(مرتب|راتب|قبضت|وصلني|استلمت|جالي)/],
+    ['LEFT', /(فاضل|باقي|معايا|باقيلي|لسه)/],
+    ['QTY', /(كام|قد ايه|قد كده)/],
+    ['BUY', /(اشتري|اجيب|هجيب|بفكر)/],
+    ['LEND', /(سلفت|اديته سلفه|سلفه|سلفته)/],
+    ['BORROW', /(استلفت|خدت سلفه)/],
+    ['EAT', /(اكل|اكلت|كشري|مطعم|عشا|فطار|غدا|كافيه)/],
+    ['TRANSPORT', /(مواصلات|بنزين|تاكسي|مشاوير|اتوبيس|مترو|ركبت)/],
+    ['PHONE', /(تليفون|موبايل|خط)/],
+    ['BILL', /(فاتوره|كهربا|غاز|نت|رصيد)/],
+    ['BIGGEST', /(اكتر بند|اكبر بند|بتروح فين|بصرف عليه|اكتر حاجه|اكتر حاجة)/],
+    ['INST', /(اقساط|قسط|تقسيط)/],
+    ['CASH', /(كاش|مره واحده)/],
+    ['COMPARE', /(قارن|الشهر اللي فات|الفرق)/],
+    ['NEW', /(جديد|جديده|زيرو)/],
+    ['MONTH', /(شهر|الشهر)/],
+    ['WANT', /(عايز|نفسي|محتاج|حابب)/]
+  ];
+  /* وزن كل نوع: الفعل/المعنى ٣، السؤال الكمي ٣، الرقم ٢، الشهر نص، كلمة غريبة ١ */
+  function conceptWeight(k) {
+    if (k.indexOf('N:') === 0) return 2;
+    if (k === 'MONTH') return 0.5;
+    if (k === 'WANT') return 0.5;
+    if (k === 'QTY') return 3;
+    if (k.indexOf('w:') === 0) return 0.3;   /* كلمة بره المفاهيم: وزنها خفيف */
+    return 3;
+  }
+  function conceptsOf(s) {
+    var t = normalise(s), out = [], seen = {};
+    var amt = parseAmount(s);
+    if (amt && amt.ok) { out.push('N:' + amt.value); seen['N:' + amt.value] = 1; }
+    function put(k) { if (!seen[k]) { seen[k] = 1; out.push(k); } }
+    for (var c = 0; c < CONCEPT.length; c++) if (CONCEPT[c][1].test(t)) put(CONCEPT[c][0]);
+    var ws = t.split(' ');
+    for (var i = 0; i < ws.length; i++) {
+      if (/^\d+(\.\d+)?$/.test(ws[i])) { put('N:' + ws[i]); continue; }   /* الأرقام من غير fold */
+      var w = fold(ws[i]);
+      if (!w || STOP[w]) continue;
+      var mapped = false;
+      for (var c2 = 0; c2 < CONCEPT.length; c2++) if (CONCEPT[c2][1].test(w)) { mapped = true; break; }
+      if (!mapped && w.length > 2) put('w:' + w);
+    }
+    return out;
+  }
+  function idfOf(k) {
+    var all = memAll(), n = Math.max(all.length, 1), df = 0;
+    for (var i = 0; i < all.length; i++) {
+      if (conceptsOf(all[i].t || '').indexOf(k) >= 0) df++;
+    }
+    return Math.log((n + 1) / (df + 1)) + 1;
+  }
   function tri(s) {
     var o = {}, t = fold(normalise(s));
     for (var i = 0; i < t.length - 2; i++) o[t.substr(i, 3)] = 1;
     return o;
   }
-  function simOf(a, b) {
+  function charSim(a, b) {
     var A = tri(a), B = tri(b), ka = Object.keys(A), kb = Object.keys(B);
     if (!ka.length || !kb.length) return 0;
     var inter = 0;
     ka.forEach(function (k) { if (B[k]) inter++; });
     return inter / (ka.length + kb.length - inter);
   }
+  /* التشابه = مفاهيم (بوزن الندرة) + شكل الحروف، مع بعض */
+  function simOf(a, b) {
+    var A = conceptsOf(a), B = conceptsOf(b);
+    /* لو الاتنين فيهم مفاهيم، الكلمات الغريبة متحسبش (بس بتشيل ضوضاء) */
+    var cA = A.filter(function (k) { return k.indexOf('w:') !== 0; });
+    var cB = B.filter(function (k) { return k.indexOf('w:') !== 0; });
+    if (cA.length && cB.length) { A = cA; B = cB; }
+    var setScore = 0;
+    if (A.length && B.length) {
+      var uni = {}, inter = 0, tot = 0, k;
+      for (var i = 0; i < A.length; i++) uni[A[i]] = 1;
+      for (var j = 0; j < B.length; j++) uni[B[j]] = 1;
+      var inA = {}, inB = {};
+      for (i = 0; i < A.length; i++) inA[A[i]] = 1;
+      for (j = 0; j < B.length; j++) inB[B[j]] = 1;
+      for (k in uni) { var w = conceptWeight(k); tot += w; if (inA[k] && inB[k]) inter += w; }
+      setScore = tot > 0 ? inter / tot : 0;
+    }
+    var c = charSim(a, b);
+    if (!A.length || !B.length) return c;
+    return round2(0.9 * setScore + 0.1 * c);
+  }
+
   function memMatch(text) {
     var all = memAll(), best = null;
     for (var i = 0; i < all.length; i++) {
@@ -419,23 +513,80 @@
     record_borrow: 'استلفت', record_lend: 'سلفت حد', edit: 'تعديل أو مسح',
     cancel: 'إلغاء', smalltalk: 'كلام عادي', out_of_scope: 'حاجة مش عن الفلوس'
   };
+  function hasTx(state) {
+    var d = (state && state.data) || {};
+    var cur = monthNow(d) || {};
+    return Object.keys(cur.cats || {}).length > 0 || (d.months || []).length > 0;
+  }
+  /* الاختيار مستحيل في الحالة دي؟ */
+  function possible(i, state) {
+    var d = (state && state.data) || {};
+    if (i === 'explain') return !!(state && state.lastCalc);
+    if (i === 'edit') return !!(state && state.lastCalc) || hasTx(state);
+    if (i === 'query_debt') return !!(d.debts && (d.debts.owe || d.debts.owed));
+    if (i === 'compare') return (d.months || []).length >= 2;
+    if (i === 'query_biggest' || i === 'query_total' || i === 'query_category') return hasTx(state);
+    return true;
+  }
+  /* الاختيارات بتتبني من اللي مفتوح في المحادثة، مش قايمة ثابتة */
   function unsureOptions(text, state) {
-    var out = [], seen = {};
+    var opts = [], seen = {};
     function add(i, label) {
       if (!i || seen[i] || i === 'out_of_scope' || i === 'cancel') return;
       if (!label && !SAY[i]) return;
-      seen[i] = 1; out.push({ intent: i, label: label || SAY[i] });
+      if (!possible(i, state)) return;
+      seen[i] = 1; opts.push({ intent: i, label: label || SAY[i] });
     }
-    /* لو إحنا جوه محادثة فيها أرقام، الاختيارات تخصها مش موضوع تاني */
+    var t = normalise(text);
+    var p = state && state.pending;
+
+    /* ١) في سؤال معلّق: الاختيارات إجابات عليه */
+    if (p) {
+      if (p.kind === 'pick_intent' && p.held && p.held.options && p.held.options.length) {
+        return p.held.options.slice(0, 3);
+      }
+      if (p.kind === 'mode' || p.kind === 'months' || p.kind === 'save_months' || p.kind === 'cash_or_installments') {
+        add('scenario_cash_vs_inst', 'أدفعها كاش');
+        add('scenario_save', 'أحوش بدل ما أشتري');
+        add('record_out', 'سجل مصروف بدلها');
+      } else if (p.kind === 'category') {
+        var cc = catFromText(text, state && state.links);
+        if (cc) add('record_out', 'سجله في ' + ((CAT_BY_ID[cc.id] || {}).name || 'البند ده'));
+        add('query_total', 'بسأل صرفت كام');
+        add('record_out', 'سجل مصروف');
+      } else if (p.kind === 'amount' || p.kind === 'which_amount' || p.kind === 'price') {
+        add('scenario_buy', 'بفكر أشتري حاجة');
+        add('query_total', 'بسأل صرفت كام');
+        add('record_in', 'سجلت دخل');
+      } else {
+        add('record_out');
+      }
+      if (opts.length) return opts.slice(0, 3);
+    }
+
+    /* ٢) بند متذكر في الجملة: الاختيارات حواليه */
+    var cat = catFromText(text, state && state.links);
+    if (cat && (CAT_BY_ID[cat.id] || {}).name) {
+      var nm = CAT_BY_ID[cat.id].name;
+      add('record_out', 'سجلت مصروف في ' + nm);
+      add('query_category', 'بسأل صرفت كام في ' + nm);
+      add('query_biggest', 'أكبر بند بصرف عليه');
+      if (opts.length) return opts.slice(0, 3);
+    }
+
+    /* ٣) آخر حاجة اتحسبت: الاختيارات حوالين الحساب */
     if (state && state.lastCalc) {
       add('explain', 'افهمني الحساب تاني');
-      add('record_out', 'سجل مصروف');
-      add('query_total', 'بسأل صرفت كام');
-      return out.slice(0, 3);
+      add('record_out');
+      add('query_total');
+      return opts.slice(0, 3);
     }
-    if (MODEL) { try { (MODEL.classify(text).top || []).forEach(function (t) { add(t.intent); }); } catch (e) {} }
-    add('record_out'); add('query_total'); add('smalltalk');
-    return out.slice(0, 3);
+
+    /* ٤) مفيش سياق: أقرب نوايا من المصنّف، مختلفة عن بعض */
+    if (MODEL) { try { (MODEL.classify(text).top || []).forEach(function (x) { add(x.intent); }); } catch (e) {} }
+    if (hasTx(state)) { add('record_out'); add('query_total'); add('smalltalk'); }
+    else { add('record_out'); add('record_in'); add('smalltalk'); }
+    return opts.slice(0, 3);
   }
   function pickFrom(text, options) {
     var t = normalise(text), idx = -1, m;
@@ -473,9 +624,13 @@
     if (cls.intent === 'out_of_scope') {
       var tv = normalise(text);
       var vague = /^(يعني ايه|يعني ايه ده|ايه ده|مش فاهم|مش واضح|ايه)$/.test(tv);
-      var howQ = /^(ازاي|إزاي|ليه|امتي|امتى|اشرحلي|علمني|ايه هو|ايه هي|فين)/.test(tv);
+      var howQ = /^(ازاي|إزاي|ليه|امتي|امتى|اشرحلي|علمني|ايه هو|ايه هي|فين|مين|اكتبلي|الجو|ايه عاصمه|ايه معني)/.test(tv);
+      var shortT = tv.split(' ').filter(function (x) { return x; }).length <= 4;
       var moneyHint = /(فلوس|جنيه|مصروف|مصاريف|صرفت|دفعت|مرتب|راتب|دين|حوش|اوفر|سلف|قرض|باقي|فاضل|ميزانيه|دخل|قسط|عربون|سعر|بكام)/.test(tv) || (!howQ && !!(cls.slots && cls.slots.cat));
-      if (vague || moneyHint) return { intent: 'unsure', slots: cls.slots, options: unsureOptions(text, state), text: String(text || '') };
+      var ctxOpen = !!(state && (state.pending || state.lastCalc));
+      var nonMoney = /(نكته|ماتش|فيزيا|انجليزي|كود|اطبخ|طبخ|مواعيد|القطر|الجو|عاصمه|رئيس|كوره|اغنيه|بلايستيشن)/.test(tv);
+      if (!moneyHint && nonMoney) return cls;
+      if (vague || moneyHint || ctxOpen || (shortT && !howQ)) return { intent: 'unsure', slots: cls.slots, options: unsureOptions(text, state), text: String(text || '') };
       return cls;
     }
     return cls;
@@ -680,6 +835,13 @@
     if (state.pending) {
       var used = consumePending(state, text, cls);
       if (used) return used;
+      if (cls.intent === 'unsure' && (cls.options || []).length) {
+        var pp = state.pending;
+        var txtO = 'مش متأكد منك. ده إيه؟\n' +
+          cls.options.map(function (o, i) { return (i + 1) + '. ' + o.label; }).join('\n') +
+          '\n(ولسه بسألك: ' + pp.reask + ')';
+        return out(state, txtO, { pending: pp });
+      }
       if (isComplete(cls)) {
         /* جملة كاملة مش إجابة للسؤال: نجاوبها ونسيب السؤال معلّق (مرتين بالكتير) */
         var p0 = state.pending;
@@ -1197,6 +1359,7 @@
     rulesIntent: rulesIntent, setModel: setModel, setModelFloor: setModelFloor, hasModel: hasModel, modelTake: modelTake, answer: answer,
     setMemory: setMemory, memLearn: memLearn, memCount: memCount, memForget: memForget, memMatch: memMatch, incomeOf: incomeOf,
     newState: newState, catFromText: catFromText, CATS: CATS, CAT_BY_ID: CAT_BY_ID, fmt: fmt,
+    simOf: simOf, unsureOptions: unsureOptions, conceptsOf: conceptsOf,
     avgOf: avgOf, surplusOf: surplusOf, monthNow: monthNow, leftOf: leftOf, catTotal: catTotal,
     _tokens: tokens, _fold: fold, _handle: handle
   };
