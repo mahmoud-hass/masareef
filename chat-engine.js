@@ -1237,7 +1237,63 @@
   }
 
   /* ============ ١٣) الأسئلة والمقارنة ============ */
-  function queryTotal(state) {
+  /* الفترة اللي بيسأل عنها: النهاردة / امبارح / الأسبوع ده */
+  function addDays(ymdStr, n) {
+    var p = String(ymdStr || '').split('-').map(Number);
+    if (p.length !== 3 || !p[0]) return ymdStr;
+    var dt = new Date(p[0], p[1] - 1, p[2]);
+    dt.setDate(dt.getDate() + n);
+    function z(x) { return (x < 10 ? '0' : '') + x; }
+    return dt.getFullYear() + '-' + z(dt.getMonth() + 1) + '-' + z(dt.getDate());
+  }
+  function weekStart(ymdStr) {
+    var p = String(ymdStr || '').split('-').map(Number);
+    if (p.length !== 3 || !p[0]) return ymdStr;
+    var dt = new Date(p[0], p[1] - 1, p[2]);
+    var back = (dt.getDay() + 1) % 7;          /* الأسبوع بيبدأ السبت */
+    return addDays(ymdStr, -back);
+  }
+  function periodOf(t) {
+    if (/(النهارده|النهاردة|اليوم|دلوقتي)/.test(t)) return 'today';
+    if (/(امبارح|امس|البارحه)/.test(t)) return 'yesterday';
+    if (/(الاسبوع ده|الاسبوع دا|هذا الاسبوع|الاسبوع الحالي)/.test(t)) return 'week';
+    return null;
+  }
+  /* مجموع أيام من data.days (بيجيها التطبيق) — بيرجع null لو مفيش أيام أصلاً */
+  function sumDays(data, from, to, cat) {
+    var days = (data && data.days) || null;
+    if (!days) return null;
+    var sum = 0;
+    Object.keys(days).forEach(function (k) {
+      if (k < from || k > to) return;
+      var rec = days[k] || {};
+      if (cat) sum += Number((rec.c || {})[cat] || 0);
+      else sum += Number(rec.t || 0);
+    });
+    return round2(sum);
+  }
+  function periodLabel(per, data) {
+    if (per === 'today') return 'النهاردة';
+    if (per === 'yesterday') return 'امبارح';
+    if (per === 'week') return 'الأسبوع ده';
+    return 'الشهر ده';
+  }
+  function queryTotal(state, text) {
+    var d = state.data || {};
+    var per = periodOf(normalise(text || ''));
+    if (per) {
+      var today = d.today || '';
+      var from = per === 'today' ? today : (per === 'yesterday' ? addDays(today, -1) : weekStart(today));
+      var to = per === 'yesterday' ? addDays(today, -1) : today;
+      var v = sumDays(d, from, to, null);
+      var lab = periodLabel(per, d);
+      if (v === null) return out(state, 'مش عندي تفصيل يوم بيوم لسه — بس الشهر ده صرفت ' + fmt(monthNow(d).spent) + ' جنيه.', {});
+      if (!v) return out(state, 'مفيش مصاريف مسجلة ' + lab + '.', {});
+      return out(state, 'صرفت ' + lab + ' ' + fmt(v) + ' جنيه.', {});
+    }
+    return queryTotalMonth(state);
+  }
+  function queryTotalMonth(state) {
     var d = state.data || {}, cur = monthNow(d), ms = monthsOf(d);
     var prev = ms.filter(function (m) { return m.ym < d.ym; })[0];
     var msg = 'صرفت الشهر ده ' + fmt(cur.spent) + ' جنيه.';
@@ -1249,6 +1305,17 @@
   }
   function queryCategory(state, cls) {
     var d = state.data || {}, cat = cls.slots.cat.id, name = (CAT_BY_ID[cat] || {}).name || cat;
+    var perC = periodOf(normalise(cls.slots.text || ''));
+    if (perC) {
+      var todayC = d.today || '';
+      var fromC = perC === 'today' ? todayC : (perC === 'yesterday' ? addDays(todayC, -1) : weekStart(todayC));
+      var toC = perC === 'yesterday' ? addDays(todayC, -1) : todayC;
+      var vc = sumDays(d, fromC, toC, cat);
+      var labC = periodLabel(perC, d);
+      if (vc === null) { /* مفيش أيام: نكمل بالشهر */ }
+      else if (!vc) return out(state, 'مفيش مصاريف على ' + name + ' ' + labC + '.', {});
+      else return out(state, name + ' ' + labC + ': ' + fmt(vc) + ' جنيه.', {});
+    }
     var total = catTotal(d, cat), spent = monthNow(d).spent;
     var lim = Number((d.budgets || {})[cat] || 0);
     if (!total) {
@@ -1341,7 +1408,7 @@
       case 'record_in': return startRecord(state, cls, 'in');
       case 'record_lend': return startDebt(state, cls, 'lend');
       case 'record_borrow': return startDebt(state, cls, 'borrow');
-      case 'query_total': return queryTotal(state);
+      case 'query_total': return queryTotal(state, cls.slots.text);
       case 'query_category': return queryCategory(state, cls);
       case 'query_left': return queryLeft(state);
       case 'query_debt': return queryDebt(state);

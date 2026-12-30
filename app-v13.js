@@ -2552,9 +2552,21 @@ function chatData() {
     return { ym: ym, label: m.label, spent: m.spent, income: m.income, cats: cats };
   });
   const m0 = ENGINE.month(cur);
+  /* يوم بيوم: عشان «صرفت كام النهاردة / امبارح / الأسبوع ده» تتجاوب من الفترة نفسها */
+  const days = {};
+  const since = ymd(new Date(Date.now() - 35 * 86400000));
+  S.tx.filter(isSpend).forEach(x => {
+    const dd = x.d;
+    if (!dd || dd < since) return;
+    const o = days[dd] || (days[dd] = { t: 0, c: {} });
+    const a = aiNum(x.a) || 0;
+    o.t = r2(o.t + a);
+    const ck = x.c || 'personal';
+    o.c[ck] = r2((o.c[ck] || 0) + a);
+  });
   const rem = k => r2(S.debts.filter(d => (d.k || 'owe') === k).reduce((x, d) => x + Math.max(0, (Number(d.total) || 0) - debtPaid(d)), 0));
   return {
-    today: ymd(now), ym: cur, months: months,
+    today: ymd(now), ym: cur, months: months, days: days,
     daysLeft: m0.daysLeft, debtsThisMonth: m0.debt,
     debts: { owe: rem('owe'), owed: rem('owed') },
     budgets: S.settings.catBudgets || {},
