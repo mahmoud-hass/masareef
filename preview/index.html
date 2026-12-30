@@ -71,6 +71,11 @@
       <table id="mper"></table>
     </div>
     <div class="card"><div style="margin-bottom:6px;font-weight:600">أكتر لبس</div><div id="mconf" style="font-size:12.5px">—</div></div>
+    <div class="card">
+      <div style="margin-bottom:6px;font-weight:600">اللي اتعلمه منك</div>
+      <div id="mmem" style="font-size:12.5px">—</div>
+      <div style="margin-top:8px"><button class="ghost" id="mclear">امسح اللي اتعلمه</button></div>
+    </div>
     <div class="card"><div style="margin-bottom:6px;font-weight:600">سرعة</div><div id="mspeed" style="font-size:12.5px">—</div></div>
   </div>
 
@@ -121,7 +126,7 @@
     if (r.pending) {
       var p = document.createElement('div');
       p.className = 'pend';
-      p.textContent = 'مستني منك: ' + ({ amount: 'مبلغ', category: 'بند', newcat: 'أيوه/لأ على بند جديد', party: 'اسم الطرف', cash_or_installments: 'كاش ولا أقساط', months: 'عدد الشهور', price: 'السعر', jameya_share: 'قيمة الجمعية', jameya_months: 'شهور الجمعية', bulk_total: 'إجمالي الحاجات', which_amount: 'أنهي مبلغ', goal: 'المبلغ الهدف' }[r.pending.kind] || r.pending.kind);
+      p.textContent = 'مستني منك: ' + ({ amount: 'مبلغ', category: 'بند', newcat: 'أيوه/لأ على بند جديد', party: 'اسم الطرف', cash_or_installments: 'كاش ولا أقساط', months: 'عدد الشهور', price: 'السعر', jameya_share: 'قيمة الجمعية', jameya_months: 'شهور الجمعية', bulk_total: 'إجمالي الحاجات', which_amount: 'أنهي مبلغ', goal: 'المبلغ الهدف', pick_intent: 'اختيار' }[r.pending.kind] || r.pending.kind);
       log.appendChild(p);
     }
     log.scrollTop = log.scrollHeight;
@@ -235,6 +240,13 @@
   var SAMPLE = C.sampleData();
   var M = null;
   try { M = MasareefClassifier.make(MasareefModel); E.setModel(M); } catch (e) { M = null; }
+  /* ذاكرة التعلّم: مفتاح لوحده، مش مع بياناته */
+  var MEMKEY = 'masareef.chatmem.v1';
+  var memStore = {
+    get: function () { try { return JSON.parse(localStorage.getItem(MEMKEY) || '[]'); } catch (e) { return []; } },
+    set: function (a) { try { localStorage.setItem(MEMKEY, JSON.stringify(a)); } catch (e) {} }
+  };
+  E.setMemory(memStore);
   var NAMES = {
     record_out: 'تسجيل مصروف', record_in: 'تسجيل دخل', query_total: 'صرفت كام', query_left: 'فاضل كام',
     query_debt: 'الديون', compare: 'مقارنة بالشهر اللي فات', scenario_buy: 'ينفع أشتري',
@@ -302,11 +314,20 @@
     document.getElementById('mconf').innerHTML = cf.length ? cf.map(function (k) {
       return '<div>' + k.split(' → ').map(nm).join(' ← ') + ' <span style="color:var(--ink3)">(' + conf[k] + ')</span></div>';
     }).join('') : '<span class="ok">مفيش لبس</span>';
+    var learned = E.memCount ? E.memCount() : 0;
+    var lastFew = (memStore.get() || []).slice(-3).map(function (x) { return '«' + x.t + '» → ' + (NAMES[x.i] || x.i); });
+    document.getElementById('mmem').innerHTML = learned
+      ? ('<div>' + learned + ' جملة محفوظة على جهازه (حد أقصى 200).</div>' + lastFew.map(function (x) { return '<div style="color:var(--ink3);margin-top:3px">' + x + '</div>'; }).join(''))
+      : '<span style="color:var(--ink3)">لسه مفيش حاجة. لو ما فهمش جملة هيسأل ويحفظ اختيارك.</span>';
     var t0 = performance.now(), REPS = 30;
     for (var i = 0; i < REPS; i++) for (var j = 0; j < samples.length; j++) M.classify(samples[j]);
     var ms = (performance.now() - t0) / (REPS * samples.length);
     document.getElementById('mspeed').textContent = ms.toFixed(3) + ' مللي ثانية للجملة (متقاس على الجهاز ده، ' + (REPS * samples.length) + ' مرة)';
   }
+  document.getElementById('mclear').onclick = function () {
+    E.memForget(); memStore.set([]);
+    document.getElementById('mmem').innerHTML = '<span style="color:var(--ink3)">مسحت اللي اتعلمه.</span>';
+  };
   document.getElementById('mgo').onclick = function () {
     var i = document.getElementById('min');
     if (!i.value.trim()) return;
