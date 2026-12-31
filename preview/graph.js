@@ -23,12 +23,12 @@
   ];
   /* فرع = لون واحد. درجات متساوية التشبّع والإضاءة عشان الألوان ما تتخانقش */
   var HUES = [210, 38, 288, 336, 8, 95, 258];
-  var ROOT_COLOR = '#0E6E5C';
-  function catColor(h) { return 'hsl(' + h + ',43%,41%)'; }
-  function leafColor(h) { return 'hsl(' + h + ',40%,56%)'; }
-  function restColor(h) { return 'hsl(' + h + ',34%,70%)'; }
+  var ROOT_COLOR = '#45A793';
+  function catColor(h) { return 'hsl(' + h + ',34%,45%)'; }
+  function leafColor(h) { return 'hsl(' + h + ',30%,60%)'; }
+  function restColor(h) { return 'hsl(' + h + ',24%,73%)'; }
   var MAX_CATS = 5;
-  var RX1 = 142, RY1 = 246, RX2 = 238, RY2 = 420, RX2B = 256, RY2B = 452;
+  var RX1 = 188, RY1 = 268;
 
   function fmt(n) { return (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }); }
   function pct(v, total) { return total > 0 ? Math.round((v / total) * 100) : 0; }
@@ -246,16 +246,16 @@
       if (!leaves.length) { angle += slot + gap; return; }
       var n = leaves.length;
       /* فانلة متماثلة، محور الفرع نفسه فاضي عشان اسم الفرع يقف عليه */
-      var st = Math.max(0.3, Math.min(0.44, slot * 0.5));
-      var offs = [st, -st, st * 1.85, -st * 1.85, st * 2.6, -st * 2.6];
+      var st = Math.max(0.62, Math.min(0.78, slot * 0.6));
+      var offs = [st, -st, st * 1.75, -st * 1.75, st * 2.4, -st * 2.4];
       leaves.forEach(function (l, j) {
         var aa = a + offs[j % offs.length];
-        var even = (j % 2 === 0);
-        var rx = (even ? RX2 : RX2B) * shrink, ry = (even ? RY2 : RY2B) * shrink;
         var lr = 13 + 8 * Math.sqrt(l.v / maxLeaf);
+        /* البند يقعد جنب فرعه مش بعيد عنه */
+        var reach = node.r + lr + 64;
         var ln = {
           id: 'l:' + c.id + ':' + l.id, type: 'leaf', label: l.name, v: l.v,
-          x: Math.cos(aa) * rx, y: Math.sin(aa) * ry, r: lr,
+          x: node.x + Math.cos(aa) * reach, y: node.y + Math.sin(aa) * reach, r: lr,
           color: l.rest ? restColor(hue) : leafColor(hue),
           depth: 2, angle: aa, leaf: l, cat: c
         };
@@ -279,13 +279,13 @@
       var co = Math.cos(n.angle || 0), si = Math.sin(n.angle || 0);
       var right = co >= 0;
       if (n.type === 'root') {
-        out[n.id] = { x: n.x, y: n.y + n.r + 40, anchor: 'middle', w: Math.max(tw(n.label, F.root), tw(fmt(n.v) + ' جنيه', F.rootAmt)), top: 21, bot: 48 };
+        out[n.id] = { x: n.x, y: n.y - n.r - 52, anchor: 'middle', w: Math.max(tw(n.label, F.root), tw(fmt(n.v) + ' جنيه', F.rootAmt)), top: 24, bot: 46 };
         return;
       }
       if (n.type === 'cat') {
         /* الاسم على محور الفرع نفسه، برّه العقدة، والبنود متوزعة على الجانبين */
         var w = Math.max(tw(n.label, F.cat), tw(fmt(n.v), F.catAmt));
-        var d = n.r + Math.abs(co) * (w / 2) + Math.abs(si) * 26 + 14;
+        var d = n.r + Math.abs(co) * (w / 2) + Math.abs(si) * 26 + 22;
         out[n.id] = { x: n.x + co * d, y: n.y + si * d + 6, anchor: 'middle', w: w, top: 19, bot: 28 };
         return;
       }
@@ -365,11 +365,24 @@
       var e = edgePath(l.from, l.to, fromRoot ? 0.09 : 0.14);
       parts.push('<path d="' + e.d + '" fill="none" stroke="' + l.color + '" stroke-opacity="' + (fromRoot ? '0.55' : '0.45') + '" stroke-width="' + (fromRoot ? '2.1' : '1.5') + '" stroke-linecap="round"/>');
       if (l.pct != null) {
-        var t1 = 0.62, px = l.from.x + (l.to.x - l.from.x) * t1, py = l.from.y + (l.to.y - l.from.y) * t1;
-        var rlb = labels['root'];
-        if (rlb && py > rlb.y - 26 && py < rlb.y + 46 && px > rlb.x - rlb.w / 2 - 30 && px < rlb.x + rlb.w / 2 + 30) {
-          px = l.from.x + (l.to.x - l.from.x) * 0.84; py = l.from.y + (l.to.y - l.from.y) * 0.84;
+        var dx = l.to.x - l.from.x, dy = l.to.y - l.from.y;
+        var dist = Math.hypot(dx, dy) || 1;
+        /* النسبة في نص المسافة الفاضية بين الدايرتين */
+        var tMin = Math.max(0.38, (l.from.r + 22) / dist);
+        var tMax = Math.max(tMin + 0.02, (dist - l.to.r - 28) / dist);
+        var t = Math.min(tMax, Math.max(tMin, (l.from.r + (dist - l.to.r)) / 2 / dist));
+        var px = l.from.x + dx * t, py = l.from.y + dy * t;
+        var rlb = labels['root'], g = 0;
+        function onRootLbl() {
+          return !!(rlb && py > rlb.y - 26 && py < rlb.y + 52
+            && px > rlb.x - rlb.w / 2 - 22 && px < rlb.x + rlb.w / 2 + 22);
         }
+        while (onRootLbl() && t < tMax && g < 8) {
+          t = Math.min(tMax, t + 0.04);
+          px = l.from.x + dx * t; py = l.from.y + dy * t;
+          g++;
+        }
+        if (onRootLbl()) px = rlb.x + (dx >= 0 ? 1 : -1) * (rlb.w / 2 + 26);
         pcts.push(labelText(px, py + 6, 'middle', 18, 800, l.color, l.pct + '%'));
       }
     });
@@ -383,7 +396,7 @@
       parts.push('</g>');
       if (n.type === 'root') {
         topLabels.push(labelText(n.x, lb.y, 'middle', F.root, 800, '#111214', n.label));
-        topLabels.push(labelText(n.x, lb.y + 27, 'middle', F.rootAmt, 700, '#6E6E76', fmt(n.v) + ' جنيه'));
+        topLabels.push(labelText(n.x, lb.y + 28, 'middle', F.rootAmt, 700, '#6E6E76', fmt(n.v) + ' جنيه'));
       } else if (n.type === 'cat') {
         topLabels.push(labelText(lb.x, lb.y, lb.anchor, F.cat, 800, '#111214', n.label));
         topLabels.push(labelText(lb.x, lb.y + 21, lb.anchor, F.catAmt, 700, '#7A7A83', fmt(n.v)));
