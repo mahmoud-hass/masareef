@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>خريطة المصاريف — زجاج</title>
+<meta name="theme-color" content="#F4F4F6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="خريطة المصاريف">
+<meta name="robots" content="noindex">
+<meta name="app-build" content="masareef-4.1-graph-glass">
+<style>
+:root{
+  --bg:#F4F4F6;
+  --card:#FFFFFF;
+  --ink:#111214;
+  --ink-2:#6E6E76;
+  --ink-3:#9A9AA2;
+  --line:#ECECEF;
+  --green:#0E6E5C;
+  --green-soft:#E7F1EE;
+  --green-soft-2:#EDF5F2;
+  --red:#C8371F;
+  --red-soft:#FBEDEA;
+  --radius:26px;
+  --shadow:0 10px 30px rgba(16,24,22,.055);
+  --shadow-sm:0 2px 8px rgba(16,24,22,.05);
+  --font:-apple-system,BlinkMacSystemFont,"SF Arabic","Geeza Pro","Segoe UI",Tahoma,"Noto Naskh Arabic",sans-serif;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:var(--font);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+body{height:100dvh;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:none}
+button{font-family:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+h1,h2,h3,p{margin:0}
+.num{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate;display:inline-block}
+
+/* ---------- top bar ---------- */
+.top{display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top) + 14px) 16px 8px}
+.back{width:40px;height:40px;border-radius:50%;background:#fff;box-shadow:var(--shadow-sm);display:grid;place-items:center;color:var(--ink);flex:0 0 auto}
+.back svg{width:20px;height:20px}
+.top h1{font-size:20px;font-weight:800;letter-spacing:-.3px;flex:1}
+.monthbtn{display:inline-flex;align-items:center;gap:6px;background:#fff;box-shadow:var(--shadow-sm);border-radius:999px;padding:9px 14px;font-size:14px;font-weight:700;color:var(--ink-2);flex:0 0 auto}
+.monthbtn svg{width:16px;height:16px;color:var(--ink-3)}
+
+/* ---------- summary ---------- */
+.sum{margin:4px 14px 10px;background:var(--card);border-radius:22px;box-shadow:var(--shadow);padding:13px 16px;display:flex;align-items:center;gap:12px}
+.sum .main{flex:1 1 auto;min-width:0}
+.sum .lbl{font-size:12.5px;color:var(--ink-2);font-weight:600;white-space:nowrap}
+.sum .val{display:flex;align-items:baseline;gap:5px;margin-top:1px;white-space:nowrap}
+.sum .val b{font-size:27px;font-weight:800;letter-spacing:-1.1px;line-height:1.1}
+.sum .val i{font-size:12.5px;color:var(--ink-2);font-weight:600;font-style:normal}
+.sum .side{display:flex;gap:0;flex:0 0 auto}
+.sum .side div{text-align:center;padding:0 10px;border-inline-start:1px solid var(--line)}
+.sum .side div:first-child{border-inline-start:0}
+.sum .side b{display:block;font-size:14.5px;font-weight:800;letter-spacing:-.3px;white-space:nowrap}
+.sum .side span{display:block;font-size:11px;color:var(--ink-3);font-weight:600;margin-top:2px}
+.sum .side b.neg{color:var(--red)}
+.sum .side b.pos{color:var(--green)}
+
+/* ---------- graph ---------- */
+.map{position:relative;flex:1 1 auto;margin:0 14px 10px;background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;min-height:0}
+.below{margin:0 14px 14px;background:var(--card);border-radius:22px;box-shadow:var(--shadow);padding:12px 16px 8px;flex:0 0 auto}
+.below .bh{display:flex;align-items:center;justify-content:space-between;margin-bottom:2px}
+.below .bh b{font-size:14px;font-weight:800}
+.below .bh span{font-size:11.5px;color:var(--ink-3);font-weight:600}
+.brow{display:flex;align-items:center;gap:9px;padding:7px 0}
+.brow .dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto}
+.brow .nm{font-size:13.5px;font-weight:700;width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 0 auto}
+.brow .track{flex:1;height:6px;border-radius:999px;background:#EFEFF3;overflow:hidden}
+.brow .track i{display:block;height:100%;border-radius:999px}
+.brow .pc{font-size:12px;color:var(--ink-3);font-weight:700;width:34px;text-align:end;flex:0 0 auto}
+.brow .am{font-size:13px;font-weight:800;width:52px;text-align:end;flex:0 0 auto}
+.map svg{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.map svg.dragging{cursor:grabbing}
+.map .leaf-lbl{opacity:0;transition:opacity .18s}
+.map svg.zoomed .leaf-lbl{opacity:1}
+.map svg .lbl{opacity:0;transition:opacity .16s}
+.map svg.labels .lbl{opacity:1}
+.zoombar{position:absolute;inset-inline-start:12px;bottom:12px;display:flex;flex-direction:column;gap:6px}
+.zoombar button{width:34px;height:34px;border-radius:12px;background:#fff;box-shadow:var(--shadow-sm);color:var(--ink-2);font-size:17px;font-weight:700;display:grid;place-items:center}
+.zoombar button:active{transform:scale(.94)}
+.toggle{position:absolute;inset-inline-end:12px;top:12px;font-size:11.5px;font-weight:700;color:var(--green);background:var(--green-soft);border-radius:999px;padding:7px 12px}
+.toggle.on{color:#fff;background:var(--green)}
+.hint{position:absolute;inset-inline-end:12px;bottom:14px;font-size:11.5px;color:var(--ink-3);font-weight:600;background:rgba(255,255,255,.86);padding:5px 10px;border-radius:999px}
+
+/* ---------- empty ---------- */
+.emptywrap{flex:1;display:grid;place-items:center;padding:0 20px 40px}
+.empty{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:28px 22px;text-align:center;max-width:360px}
+.empty b{display:block;font-size:18px;font-weight:800;margin-bottom:8px}
+.empty p{font-size:14.5px;color:var(--ink-2);line-height:1.7}
+.empty a{display:inline-block;margin-top:16px;background:var(--green);color:#fff;border-radius:16px;padding:13px 22px;font-size:15px;font-weight:800;text-decoration:none}
+.ghostbtn{display:block;width:100%;margin-top:10px;border-radius:16px;padding:12px;font-size:14px;font-weight:800;color:var(--green);background:var(--green-soft)}
+.ghostbtn.solid{background:var(--green);color:#fff}
+#importBox{margin-top:10px}
+#importBox textarea{width:100%;min-height:110px;border-radius:14px;border:1px solid var(--line);background:#F8F8FA;padding:10px;font-size:12px;direction:ltr;text-align:left;font-family:ui-monospace,Menlo,monospace}
+.importnote{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 6px);left:50%;transform:translateX(-50%);font-size:10.5px;color:var(--ink-3);background:rgba(255,255,255,.9);padding:3px 10px;border-radius:999px;z-index:30;white-space:nowrap}
+
+/* ---------- sheet ---------- */
+.backdrop{position:fixed;inset:0;background:rgba(12,16,15,.32);opacity:0;pointer-events:none;transition:opacity .22s;z-index:40;backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
+.backdrop.on{opacity:1;pointer-events:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-width:520px;margin:0 auto;background:var(--bg);border-radius:28px 28px 0 0;z-index:41;transform:translateY(102%);transition:transform .28s cubic-bezier(.32,.72,0,1);max-height:88dvh;overflow-y:auto;padding-bottom:calc(env(safe-area-inset-bottom) + 16px);-webkit-overflow-scrolling:touch}
+.sheet.on{transform:translateY(0)}
+.sheet-head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 4px;position:sticky;top:0;background:var(--bg);z-index:2}
+.sheet-head h3{font-size:19px;font-weight:800;flex:1;text-align:center;letter-spacing:-.3px}
+.sheet-head .x{width:38px;height:38px;border-radius:50%;background:#E6E6EA;display:grid;place-items:center;color:var(--ink-2)}
+.sheet-head .sp{width:38px;flex:0 0 auto}
+.sbody{padding:6px 18px 0}
+.bigamt{text-align:center;padding:6px 0 14px}
+.bigamt .v{font-size:40px;font-weight:800;letter-spacing:-1.6px}
+.bigamt .u{font-size:14px;color:var(--ink-2);font-weight:600;margin-inline-start:6px}
+.bigamt .sub{font-size:13.5px;color:var(--ink-3);font-weight:600;margin-top:4px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:14px}
+.chip{font-size:12.5px;font-weight:700;color:var(--green);background:var(--green-soft);border-radius:999px;padding:6px 12px}
+.chip.grey{color:var(--ink-2);background:#F1F1F4}
+.chip.red{color:var(--red);background:var(--red-soft)}
+.card{background:var(--card);border-radius:22px;box-shadow:var(--shadow);padding:16px 18px}
+.card + .card{margin-top:12px}
+.card-title{font-size:15px;font-weight:800;margin-bottom:10px}
+.kv{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line);font-size:14.5px}
+.kv:last-child{border-bottom:0}
+.kv span{color:var(--ink-2);font-weight:600}
+.kv b{font-weight:800}
+.small{font-size:12.5px;color:var(--ink-3);line-height:1.7}
+.rows .r{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rows .r:last-child{border-bottom:0}
+.rows .dot{width:10px;height:10px;border-radius:50%;flex:0 0 auto}
+.rows .n{flex:1;font-size:14.5px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rows .a{font-size:14px;font-weight:800}
+.rows .p{font-size:12px;color:var(--ink-3);font-weight:600}
+.spark{width:100%;height:54px;display:block;margin-top:4px}
+.months button{display:flex;width:100%;align-items:center;justify-content:space-between;padding:14px 2px;border-bottom:1px solid var(--line);font-size:16px;font-weight:700}
+.months button:last-child{border-bottom:0}
+.months button.on{color:var(--green)}
+.months small{font-size:13px;color:var(--ink-3);font-weight:600}
+
+/* ---------- liquid glass (عينة) ---------- */
+:root{ --glass-line:rgba(255,255,255,.72); }
+body{background-color:var(--bg);background-image:
+  radial-gradient(46% 32% at 8% 3%, rgba(14,110,92,.34), rgba(14,110,92,0) 70%),
+  radial-gradient(40% 26% at 98% 22%, rgba(196,116,58,.24), rgba(196,116,58,0) 70%),
+  radial-gradient(52% 30% at 84% 99%, rgba(104,88,196,.28), rgba(104,88,196,0) 72%),
+  radial-gradient(34% 18% at 50% 86%, rgba(20,120,150,.14), rgba(20,120,150,0) 74%);
+  background-repeat:no-repeat;background-attachment:fixed;}
+.back,.monthbtn{
+  background-color:rgba(255,255,255,.44);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.6),rgba(255,255,255,.1));
+  backdrop-filter:blur(18px) saturate(180%);-webkit-backdrop-filter:blur(18px) saturate(180%);
+  border:1px solid var(--glass-line);
+  box-shadow:0 6px 18px rgba(16,24,22,.10), inset 0 1px 0 rgba(255,255,255,.95);}
+.sum,.below{
+  background-color:rgba(255,255,255,.42);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.62),rgba(255,255,255,.1) 46%,rgba(255,255,255,.26));
+  backdrop-filter:blur(26px) saturate(180%);-webkit-backdrop-filter:blur(26px) saturate(180%);
+  border:1px solid var(--glass-line);
+  box-shadow:0 16px 38px rgba(16,24,22,.10), inset 0 1px 0 rgba(255,255,255,.95), inset 0 -1px 0 rgba(255,255,255,.35);}
+.sum .side div{border-inline-start-color:rgba(17,18,20,.08)}
+.below .brow .track{background:rgba(17,18,20,.07)}
+.zoombar button{
+  background-color:rgba(255,255,255,.4);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.62),rgba(255,255,255,.08));
+  backdrop-filter:blur(16px) saturate(180%);-webkit-backdrop-filter:blur(16px) saturate(180%);
+  border:1px solid rgba(255,255,255,.8);
+  box-shadow:0 4px 14px rgba(16,24,22,.10), inset 0 1px 0 rgba(255,255,255,.95);}
+.hint{
+  background:rgba(255,255,255,.58);
+  backdrop-filter:blur(14px) saturate(170%);-webkit-backdrop-filter:blur(14px) saturate(170%);
+  border:1px solid rgba(255,255,255,.7);}
+.backdrop{background:rgba(12,16,15,.20);
+  backdrop-filter:blur(10px) saturate(140%);-webkit-backdrop-filter:blur(10px) saturate(140%);}
+.sheet{
+  background-color:rgba(250,250,252,.5);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.18) 34%,rgba(255,255,255,.34));
+  backdrop-filter:blur(34px) saturate(180%);-webkit-backdrop-filter:blur(34px) saturate(180%);
+  border-top:1px solid rgba(255,255,255,.85);
+  box-shadow:0 -20px 54px rgba(16,24,22,.18), inset 0 1px 0 rgba(255,255,255,.95);}
+.sheet-head{background:transparent}
+.sheet-head .x{background:rgba(255,255,255,.58);
+  backdrop-filter:blur(12px) saturate(170%);-webkit-backdrop-filter:blur(12px) saturate(170%);
+  border:1px solid rgba(255,255,255,.8);}
+.sum .lbl,.sum .val i{color:#5F5F67}
+.sum .side span{color:#6B6B74}
+.below .bh span,.brow .pc{color:#71717A}
+.bigamt .sub,.small{color:#6B6B74}
+.sheet .card{
+  background-color:rgba(255,255,255,.5);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.62),rgba(255,255,255,.14));
+  backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);
+  border:1px solid rgba(255,255,255,.72);
+  box-shadow:0 10px 26px rgba(16,24,22,.07), inset 0 1px 0 rgba(255,255,255,.9);}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <a class="back" href="../index.html" aria-label="رجوع للتطبيق">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+  </a>
+  <h1>خريطة المصاريف</h1>
+  <button class="monthbtn" id="monthBtn">
+    <span id="monthLbl">—</span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+  </button>
+</div>
+
+<div class="sum" id="sum">
+  <div class="main">
+    <div class="lbl">إجمالي المصاريف</div>
+    <div class="val"><b class="num" id="sumSpent">0</b><i>جنيه</i></div>
+  </div>
+  <div class="side">
+    <div><b class="num" id="sumIncome">0</b><span>الدخل</span></div>
+    <div><b class="num" id="sumLeft">0</b><span>المتبقي</span></div>
+  </div>
+</div>
+
+<div class="map" id="mapWrap">
+  <svg id="map" viewBox="-500 -500 1000 1000" preserveAspectRatio="xMidYMid meet"></svg>
+  <div class="zoombar">
+    <button id="zIn" aria-label="تكبير">+</button>
+    <button id="zOut" aria-label="تصغير">−</button>
+    <button id="zFit" aria-label="الكل" style="font-size:14px">⌂</button>
+  </div>
+  <div class="hint">قرّب بإصبعين · دوس للتفاصيل</div>
+  <button class="toggle" id="expandBtn">كل الفروع</button>
+</div>
+
+<div class="below" id="below">
+  <div class="bh"><b>أعلى الفروع</b><span id="belowNote"></span></div>
+  <div id="belowRows"></div>
+</div>
+
+<div class="emptywrap" id="emptyWrap" hidden>
+  <div class="empty">
+    <b>لسه مفيش بيانات الشهر ده</b>
+    <p>الخريطة بتترسم من عملياتك الحقيقية اللي في التطبيق. لو فتحتها من متصفح تاني ومفيش بيانات، اصدّر نسخة احتياطية من التطبيق والصقها هنا.</p>
+    <a href="../index.html">افتح التطبيق</a>
+    <button id="importBtn" class="ghostbtn">الصق نسخة احتياطية</button>
+    <div id="importBox" hidden>
+      <textarea id="importText" placeholder='{"app":"masareef","tx":[...]}'></textarea>
+      <button id="importGo" class="ghostbtn solid">اعرضها</button>
+      <div id="importMsg" class="small"></div>
+    </div>
+  </div>
+</div>
+
+<div class="importnote" id="importNote" hidden>عرض مؤقت لنسخة احتياطية — مش بيلمس بيانات التطبيق</div>
+
+<div class="backdrop" id="backdrop"></div>
+<div class="sheet" id="sheet">
+  <div class="sheet-head"><span class="sp"></span><h3 id="sheetTitle">تفاصيل</h3><button class="x" id="sheetX" aria-label="قفل">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+  </button></div>
+  <div class="sbody" id="sheetBody"></div>
+</div>
+
+<script src="glass-v1.js"></script>
+<script>
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(function () {});
+}
+</script>
+</body>
+</html>
