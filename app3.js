@@ -894,7 +894,17 @@ const NAV = [
   { k: 'map', name: 'خريطة', icon: I.map, href: 'map.html' },
   { k: 'ask', name: 'اسأل', icon: I.chat }
 ];
-function go(view) { R.view = view; if (view === 'log') R.month = R.month || ymd(new Date()).slice(0, 7); render(); window.scrollTo({ top: 0 }); }
+function go(view) {
+  R.view = view;
+  if (view === 'log') R.month = R.month || ymd(new Date()).slice(0, 7);
+  try { history.replaceState(null, '', '#' + view); } catch (e) {}
+  render(); window.scrollTo({ top: 0 });
+}
+/* الشريط تحت بيشتغل من جوه الخريطة كمان: بنقرا التاب من الهاش */
+(function () {
+  var h = String(location.hash || '').replace('#', '');
+  if (h && NAV.some(function (n) { return n.k === h && !n.href; })) R.view = h;
+})();
 function render() {
   app.className = 'wrap' + (R.view === 'home' || R.view === 'log' ? '' : ' no-dock');
   const fab = $('#fabSlot');

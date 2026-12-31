@@ -188,14 +188,18 @@ body{background-color:var(--bg);background-image:
   backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);
   border:1px solid rgba(255,255,255,.72);
   box-shadow:0 10px 26px rgba(16,24,22,.07), inset 0 1px 0 rgba(255,255,255,.9);}
+
+/* ---------- الشريط اللي تحت: نفس شريط التطبيق ---------- */
+.nav{flex:0 0 auto;margin-top:auto;background:#fff;border-top:1px solid #E8E8EC;display:flex;justify-content:space-around;align-items:flex-start;padding:8px 6px calc(6px + env(safe-area-inset-bottom));max-width:520px;margin-left:auto;margin-right:auto;width:100%}
+.nav a,.nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px 0 6px;color:var(--ink-3);font-size:11.5px;font-weight:600;text-decoration:none}
+.nav .active{color:var(--green);font-weight:800}
+.nav svg{width:25px;height:25px;display:block}
+.below{margin-bottom:8px}
 </style>
 </head>
 <body>
 
 <div class="top">
-  <a class="back" href="index.html" aria-label="رجوع للتطبيق">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-  </a>
   <h1>خريطة المصاريف</h1>
   <button class="monthbtn" id="monthBtn">
     <span id="monthLbl">—</span>
@@ -230,6 +234,33 @@ body{background-color:var(--bg);background-image:
   <div id="belowRows"></div>
 </div>
 
+<nav class="nav" aria-label="تنقل">
+  <a href="index.html" aria-label="الرئيسية">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 10.4 12 4.2l7.8 6.2v8.2a1.6 1.6 0 0 1-1.6 1.6H5.8a1.6 1.6 0 0 1-1.6-1.6Z"/><path d="M9.6 20.2v-5.6h4.8v5.6"/></svg>
+    <span>الرئيسية</span>
+  </a>
+  <a href="index.html#log" aria-label="سجل">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.2" width="16" height="17.6" rx="3"/><path d="M8.2 8.4h7.6M8.2 12h7.6M8.2 15.6h4.6"/></svg>
+    <span>سجل</span>
+  </a>
+  <a href="index.html#debts" aria-label="ديون">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="5.6" width="18.4" height="12.8" rx="3.4"/><path d="M2.8 10h18.4"/><circle cx="7" cy="14.6" r="1.1" fill="currentColor" stroke="none"/></svg>
+    <span>ديون</span>
+  </a>
+  <a href="index.html#reports" aria-label="تقارير">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 20V11M10 20V4.5M15.5 20v-6M21 20V8"/></svg>
+    <span>تقارير</span>
+  </a>
+  <a href="map.html" class="active" aria-current="page" aria-label="خريطة">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6"/><circle cx="5.2" cy="6.2" r="1.9"/><circle cx="18.8" cy="6.6" r="1.9"/><circle cx="6.2" cy="18" r="1.9"/><circle cx="18" cy="17.6" r="1.9"/><path d="M7 7.4 10 10.2M17 7.8 14 10.3M7.6 16.6 10.2 13.8M16.6 16.2 14 13.7"/></svg>
+    <span>خريطة</span>
+  </a>
+  <a href="index.html#ask" aria-label="اسأل">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.6c0 4-3.8 7.2-8.5 7.2-1 0-2-.15-2.9-.42L4 20.5l1.2-3.6C3.8 15.5 3 13.6 3 11.6 3 7.6 6.8 4.4 11.5 4.4s9 3.2 9 7.2Z"/><path d="M8.4 11.6h.01M11.9 11.6h.01M15.4 11.6h.01"/></svg>
+    <span>اسأل</span>
+  </a>
+</nav>
+
 <div class="emptywrap" id="emptyWrap" hidden>
   <div class="empty">
     <b>لسه مفيش بيانات الشهر ده</b>
@@ -254,7 +285,7 @@ body{background-color:var(--bg);background-image:
   <div class="sbody" id="sheetBody"></div>
 </div>
 
-<script src="map.js"></script>
+<script src="map.js?v=2"></script>
 <script>
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(function () {});
