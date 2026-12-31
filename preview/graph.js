@@ -199,7 +199,9 @@
       });
       angle += slot + gap;
     });
-    return { nodes: nodes, links: links, root: root };
+    var maxLeaves = 0;
+    cats.forEach(function (c) { maxLeaves = Math.max(maxLeaves, (c.leaves || []).length); });
+    return { nodes: nodes, links: links, root: root, maxLeaves: maxLeaves };
   }
 
   function tw(txt, size) { return String(txt || '').length * size * 0.56; }
@@ -304,7 +306,7 @@
     parts.push('</g>');
     svg.innerHTML = parts.join('');
     state.layout = g;
-    state.sparse = g.nodes.length <= 16;
+    state.sparse = g.nodes.length <= 18 && (g.maxLeaves || 0) <= 2;
     applyView();
   }
 
