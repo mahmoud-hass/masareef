@@ -155,6 +155,7 @@
     var maxLeaf = 1;
     cats.forEach(function (c) { (c.leaves || []).forEach(function (l) { maxLeaf = Math.max(maxLeaf, l.v); }); });
 
+    var shrink = cats.length <= 5 ? 0.84 : 1;
     var gap = 0.09;
     var weights = cats.map(function (c) { return Math.max(c.v, total * 0.1); });
     var wsum = weights.reduce(function (a, b) { return a + b; }, 0);
@@ -166,13 +167,15 @@
       var a = angle + slot / 2;
       var r = 18 + 24 * Math.sqrt(c.v / maxCat);
       var node = {
-        id: 'c:' + c.id, type: 'cat', label: c.name, v: c.v, x: Math.cos(a) * RX1, y: Math.sin(a) * RY1,
+        id: 'c:' + c.id, type: 'cat', label: c.name, v: c.v, x: Math.cos(a) * RX1 * shrink, y: Math.sin(a) * RY1 * shrink,
         r: r, color: c.agg ? '#8A8A92' : PALETTE[i % PALETTE.length], depth: 1, angle: a, cat: c
       };
       nodes.push(node);
       links.push({ from: root, to: node, color: node.color, pct: pct(c.v, total) });
 
-      var leaves = c.leaves || [];
+      var leaves = (c.leaves || []).slice();
+      /* فرع فيه بند واحد بنفس قيمة التصنيف = نفس الحاجة، مش بيتكرر */
+      if (leaves.length === 1 && Math.abs(leaves[0].v - c.v) < 0.01) leaves = [];
       if (!expand && i >= 4) { angle += slot + gap; return; }
       if (!leaves.length) { angle += slot + gap; return; }
       var lg = 0.06, lav = Math.max(0.1, slot - lg * (leaves.length + 1));
@@ -183,7 +186,7 @@
         var ls = lav * (lw[j] / lws);
         var aa = leaves.length === 1 ? a : la + ls / 2;
         var even = (j % 2 === 0);
-        var rx = even ? RX2 : RX2B, ry = even ? RY2 : RY2B;
+        var rx = (even ? RX2 : RX2B) * shrink, ry = (even ? RY2 : RY2B) * shrink;
         var lr = 8 + 11 * Math.sqrt(l.v / maxLeaf);
         var ln = {
           id: 'l:' + c.id + ':' + l.id, type: 'leaf', label: l.name, v: l.v,
@@ -213,7 +216,7 @@
         add(n.x - rw, n.y - 24, n.x + rw, n.y + n.r + 36);
       } else if (n.type === 'cat') {
         var cw = Math.max(tw(n.label, 25), tw(fmt(n.v), 20)) / 2;
-        add(n.x - cw, n.y - n.r - 46, n.x + cw, n.y + n.r + 56);
+        add(n.x - cw, n.y - n.r - 62, n.x + cw, n.y + n.r + 70);
       } else {
         var co = Math.cos(n.angle);
         var lx = n.x + co * (n.r + 10);
@@ -300,6 +303,7 @@
     parts.push('</g>');
     svg.innerHTML = parts.join('');
     state.layout = g;
+    state.sparse = g.nodes.length <= 16;
     applyView();
   }
 
@@ -340,7 +344,7 @@
     if (!vp) return;
     var v = state.view;
     var svg = svgEl('map');
-    if (svg) svg.classList.toggle('zoomed', v.k >= 1.25);
+    if (svg) svg.classList.toggle('zoomed', v.k >= 1.25 || !!state.sparse);
     vp.setAttribute('transform', 'translate(' + v.x.toFixed(1) + ' ' + v.y.toFixed(1) + ') scale(' + v.k.toFixed(3) + ')');
   }
 
