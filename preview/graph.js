@@ -276,26 +276,52 @@
   function placeLabels(nodes) {
     var out = {};
     nodes.forEach(function (n) {
-      var co = Math.cos(n.angle || 0), si = Math.sin(n.angle || 0);
-      var right = co >= 0;
       if (n.type === 'root') {
-        out[n.id] = { x: n.x, y: n.y - n.r - 52, anchor: 'middle', w: Math.max(tw(n.label, F.root), tw(fmt(n.v) + ' جنيه', F.rootAmt)), top: 24, bot: 46 };
+        var rw = Math.max(tw(n.label, F.root), tw(fmt(n.v) + ' جنيه', F.rootAmt));
+        out[n.id] = { x: n.x, y: n.y - n.r - 52, anchor: 'middle', w: rw, top: 24, bot: 46, size: F.root, amt: F.rootAmt, root: true };
         return;
       }
-      if (n.type === 'cat') {
-        /* الاسم على محور الفرع نفسه، برّه العقدة، والبنود متوزعة على الجانبين */
-        var w = Math.max(tw(n.label, F.cat), tw(fmt(n.v), F.catAmt));
-        var d = n.r + Math.abs(co) * (w / 2) + Math.abs(si) * 26 + 22;
-        out[n.id] = { x: n.x + co * d, y: n.y + si * d + 6, anchor: 'middle', w: w, top: 19, bot: 28 };
-        return;
-      }
-      out[n.id] = {
-        x: n.x + (right ? n.r + 10 : -(n.r + 10)), y: n.y + 7,
-        anchor: right ? 'end' : 'start', w: tw(n.label, F.leaf), top: 16, bot: 6,
-        hidden: !state.expand
-      };
+      /* الخط على قد الدايرة: كل ما الدايرة تصغر الاسم يصغر معاها */
+      var size = n.type === 'cat' ? 7.5 + n.r * 0.17 : 6.5 + n.r * 0.2;
+      var amt = size * 0.84;
+      var y = n.y + n.r + size * 1.3;
+      var w = Math.max(tw(n.label, size), n.type === 'cat' ? tw(fmt(n.v), amt) : 0);
+      out[n.id] = { x: n.x, y: y, anchor: 'middle', w: w, size: size, amt: amt,
+        top: size * 0.95, bot: n.type === 'cat' ? amt * 1.25 : size * 0.4 };
     });
+    placeRootLabel(nodes, out);
     return out;
+  }
+
+  /* اسم المركز: بندور له مكان حوالين الدايرة مبيلمسش فيه دايرة ولا اسم تاني */
+  function placeRootLabel(nodes, labels) {
+    var root = null, cats = [];
+    nodes.forEach(function (n) { if (n.type === 'root') root = n; else if (n.type === 'cat') cats.push(n); });
+    var rl = labels['root'];
+    if (!root || !rl) return;
+    var dirs = [[0, -1], [0, 1], [-0.85, -0.55], [0.85, -0.55], [-0.85, 0.55], [0.85, 0.55], [-1, 0], [1, 0]];
+    var best = null, bestHits = 1e9;
+    dirs.forEach(function (dv) {
+      var len = Math.hypot(dv[0], dv[1]) || 1;
+      var ux = dv[0] / len, uy = dv[1] / len;
+      var halfW = rl.w / 2 + 10, halfH = (rl.top + rl.bot) / 2 + 6;
+      var ext = Math.abs(ux) * halfW + Math.abs(uy) * halfH;
+      var dist = root.r + 16 + ext;
+      var cx = root.x + ux * dist, cy = root.y + uy * dist - (rl.bot - rl.top) / 2;
+      var box = { x1: cx - rl.w / 2 - 10, x2: cx + rl.w / 2 + 10, y1: cy - rl.top - 6, y2: cy + rl.bot + 6 };
+      var hits = 0;
+      cats.forEach(function (c) {
+        var cb = { x1: c.x - c.r - 8, x2: c.x + c.r + 8, y1: c.y - c.r - 8, y2: c.y + c.r + 8 };
+        if (box.x1 < cb.x2 && box.x2 > cb.x1 && box.y1 < cb.y2 && box.y2 > cb.y1) hits += 2;
+        var cl = labels[c.id];
+        if (cl) {
+          var lb = { x1: cl.x - cl.w / 2 - 8, x2: cl.x + cl.w / 2 + 8, y1: cl.y - cl.top - 4, y2: cl.y + cl.bot + 4 };
+          if (box.x1 < lb.x2 && box.x2 > lb.x1 && box.y1 < lb.y2 && box.y2 > lb.y1) hits += 1;
+        }
+      });
+      if (hits < bestHits) { bestHits = hits; best = { x: cx, y: cy }; }
+    });
+    if (best) { rl.x = best.x; rl.y = best.y; }
   }
 
   function tw(txt, size) { return String(txt || '').length * size * 0.62; }
@@ -395,13 +421,13 @@
       parts.push('<circle cx="' + n.x.toFixed(1) + '" cy="' + n.y.toFixed(1) + '" r="' + n.r.toFixed(1) + '" fill="' + n.color + '" filter="url(#soft)"/>');
       parts.push('</g>');
       if (n.type === 'root') {
-        topLabels.push(labelText(n.x, lb.y, 'middle', F.root, 800, '#111214', n.label));
-        topLabels.push(labelText(n.x, lb.y + 28, 'middle', F.rootAmt, 700, '#6E6E76', fmt(n.v) + ' جنيه'));
+        topLabels.push(labelText(lb.x, lb.y, 'middle', lb.size, 800, '#111214', n.label));
+        topLabels.push(labelText(lb.x, lb.y + lb.amt * 1.28, 'middle', lb.amt, 700, '#6E6E76', fmt(n.v) + ' جنيه'));
       } else if (n.type === 'cat') {
-        topLabels.push(labelText(lb.x, lb.y, lb.anchor, F.cat, 800, '#111214', n.label));
-        topLabels.push(labelText(lb.x, lb.y + 21, lb.anchor, F.catAmt, 700, '#7A7A83', fmt(n.v)));
-      } else if (!lb.hidden) {
-        topLabels.push(labelText(lb.x, lb.y, lb.anchor, F.leaf, 700, '#3F3F48', n.label));
+        topLabels.push('<g class="lbl">' + labelText(lb.x, lb.y, 'middle', lb.size, 800, '#111214', n.label)
+          + labelText(lb.x, lb.y + lb.amt * 1.35, 'middle', lb.amt, 700, '#7A7A83', fmt(n.v)) + '</g>');
+      } else {
+        topLabels.push('<g class="lbl">' + labelText(lb.x, lb.y, 'middle', lb.size, 700, '#3F3F48', n.label) + '</g>');
       }
     });
 
@@ -451,7 +477,7 @@
     if (!vp) return;
     var v = state.view;
     var svg = svgEl('map');
-    if (svg) svg.classList.toggle('zoomed', v.k >= 1.25 || !!state.sparse);
+    if (svg) { svg.classList.toggle('zoomed', v.k >= 1.25 || !!state.sparse); svg.classList.toggle('labels', v.k >= 1.12); }
     vp.setAttribute('transform', 'translate(' + v.x.toFixed(1) + ' ' + v.y.toFixed(1) + ') scale(' + v.k.toFixed(3) + ')');
   }
 
@@ -668,7 +694,20 @@
     var cur = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
     state.ym = months.indexOf(cur) >= 0 ? cur : (months.length ? months[months.length - 1] : cur);
     state.tree = catTree(state.ym);
+    /* باراميترات للمعاينة بس: open=1 يفتح كل البنود، z=1.6 يبدأ مقرّب */
+    var qp = new URLSearchParams(location.search);
+    if (qp.get('open') === '1') {
+      state.expand = true;
+      var eb = svgEl('expandBtn');
+      if (eb) { eb.classList.add('on'); eb.textContent = 'مختصر'; }
+    }
+    var z0 = parseFloat(qp.get('z') || '');
     render();
+    if (z0 > 0) {
+      var vb = currentVB();
+      state.view = { k: z0, x: -(vb.x + vb.w / 2) * (z0 - 1), y: -(vb.y + vb.h / 2) * (z0 - 1) };
+      applyView();
+    }
     bindGraph();
     svgEl('monthBtn').onclick = openMonths;
     var impBtn = svgEl('importBtn');
