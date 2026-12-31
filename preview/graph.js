@@ -259,7 +259,8 @@
     var g = layout(tree);
     var b = bounds(g.nodes);
     var svg = svgEl('map');
-    svg.setAttribute('viewBox', [b.x, b.y, b.w, b.h].join(' '));
+    /* مساحة زيادة تحت عشان سطر التلميح ميغطيش آخر اسم */
+    svg.setAttribute('viewBox', [b.x, b.y, b.w, b.h + 72].join(' '));
 
     var parts = [];
     parts.push('<defs>'
