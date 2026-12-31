@@ -85,7 +85,7 @@ h1,h2,h3,p{margin:0}
 .empty b{display:block;color:var(--ink);font-size:17px;margin-bottom:6px;font-weight:800}
 /* ---------- nav ---------- */
 .nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E8E8EC;display:flex;justify-content:space-around;align-items:flex-start;padding:8px 6px env(safe-area-inset-bottom);max-width:520px;margin:0 auto;z-index:20}
-.nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px 0 6px;color:var(--ink-3);font-size:11.5px;font-weight:600}
+.nav button,.nav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px 0 6px;color:var(--ink-3);font-size:11.5px;font-weight:600;text-decoration:none}
 .nav button.active{color:var(--green);font-weight:800}
 .nav svg{width:25px;height:25px}
 /* ---------- month screen ---------- */
@@ -395,6 +395,7 @@ const I = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.6 12 3.8l8.5 6.8V20a1 1 0 0 1-1 1h-5v-6h-5v6h-5a1 1 0 0 1-1-1z"/></svg>',
   list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.2" width="16" height="17.6" rx="3"/><path d="M8.2 8.4h7.6M8.2 12h7.6M8.2 15.6h4.6"/></svg>',
   card: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="5.6" width="18.4" height="12.8" rx="3.4"/><path d="M2.8 10h18.4"/><circle cx="7" cy="14.6" r="1.1" fill="currentColor" stroke="none"/></svg>',
+  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6"/><circle cx="5.2" cy="6.2" r="1.9"/><circle cx="18.8" cy="6.6" r="1.9"/><circle cx="6.2" cy="18" r="1.9"/><circle cx="18" cy="17.6" r="1.9"/><path d="M7 7.4 10 10.2M17 7.8 14 10.3M7.6 16.6 10.2 13.8M16.6 16.2 14 13.7"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 20V11M10 20V4.5M15.5 20v-6M21 20V8"/></svg>',
   fork: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 11.4h17.2a8.6 8.6 0 0 1-17.2 0Z"/><path d="M12 3.2c1.3 1.2 1.3 2.5 0 3.7s-1.3 2.5 0 3.7"/></svg>',
   car: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5h15M4.5 16.5v2.2M19.5 16.5v2.2M3.5 12.8l1.6-5A2.4 2.4 0 0 1 7.4 6.2h9.2a2.4 2.4 0 0 1 2.3 1.6l1.6 5v3.7h-17z"/><circle cx="7.4" cy="14" r="1.1" fill="currentColor" stroke="none"/><circle cx="16.6" cy="14" r="1.1" fill="currentColor" stroke="none"/></svg>',
@@ -890,6 +891,7 @@ const NAV = [
   { k: 'log', name: 'سجل', icon: I.list },
   { k: 'debts', name: 'ديون', icon: I.card },
   { k: 'reports', name: 'تقارير', icon: I.chart },
+  { k: 'map', name: 'خريطة', icon: I.map, href: 'map.html' },
   { k: 'ask', name: 'اسأل', icon: I.chat }
 ];
 function go(view) { R.view = view; if (view === 'log') R.month = R.month || ymd(new Date()).slice(0, 7); render(); window.scrollTo({ top: 0 }); }
@@ -904,7 +906,9 @@ function render() {
     fab.setAttribute('data-view', 'ask');
     fab.classList.toggle('hide', R.view === 'ask');
   }
-  nav.innerHTML = NAV.map(n => `<button data-act="go" data-view="${n.k}" class="${R.view === n.k ? 'active' : ''}">${n.icon}<span>${n.name}</span></button>`).join('');
+  nav.innerHTML = NAV.map(n => n.href
+    ? `<a href="${n.href}" aria-label="${n.name}">${n.icon}<span>${n.name}</span></a>`
+    : `<button data-act="go" data-view="${n.k}" class="${R.view === n.k ? 'active' : ''}">${n.icon}<span>${n.name}</span></button>`).join('');
   if (R.view === 'home') app.innerHTML = viewHome();
   else if (R.view === 'log') app.innerHTML = viewLog();
   else if (R.view === 'debts') app.innerHTML = viewDebts();
