@@ -374,8 +374,8 @@
         var px = l.from.x + dx * t, py = l.from.y + dy * t;
         var rlb = labels['root'], g = 0;
         function onRootLbl() {
-          return !!(rlb && py > rlb.y - 26 && py < rlb.y + 52
-            && px > rlb.x - rlb.w / 2 - 22 && px < rlb.x + rlb.w / 2 + 22);
+          return !!(rlb && py > rlb.y - 46 && py < rlb.y + 58
+            && px > rlb.x - rlb.w / 2 - 26 && px < rlb.x + rlb.w / 2 + 26);
         }
         while (onRootLbl() && t < tMax && g < 8) {
           t = Math.min(tMax, t + 0.04);
