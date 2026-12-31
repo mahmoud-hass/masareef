@@ -21,10 +21,14 @@
     { id: 'transfer', name: 'تحويلات', kind: 'spend', parent: null },
     { id: 'debt', name: 'ديون', kind: 'debt', parent: null }
   ];
-  /* بالِت التطبيق: الأخضر الأساسي والأحمر، ومعاهم درجات هادية بتفصل الفروع */
-  var PALETTE = ['#0E6E5C', '#C89A3C', '#7A9A46', '#2F6E8C', '#7D6E93', '#3C8C79', '#C8371F', '#B0673F', '#5F8F5A', '#8A7B6B'];
-  var MAX_CATS = 7;
-  var RX1 = 150, RY1 = 232, RX2 = 240, RY2 = 402, RX2B = 264, RY2B = 452;
+  /* فرع = لون واحد. درجات متساوية التشبّع والإضاءة عشان الألوان ما تتخانقش */
+  var HUES = [210, 38, 288, 336, 8, 95, 258];
+  var ROOT_COLOR = '#0E6E5C';
+  function catColor(h) { return 'hsl(' + h + ',43%,41%)'; }
+  function leafColor(h) { return 'hsl(' + h + ',40%,56%)'; }
+  function restColor(h) { return 'hsl(' + h + ',34%,70%)'; }
+  var MAX_CATS = 5;
+  var RX1 = 142, RY1 = 246, RX2 = 238, RY2 = 420, RX2B = 256, RY2B = 452;
 
   function fmt(n) { return (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }); }
   function pct(v, total) { return total > 0 ? Math.round((v / total) * 100) : 0; }
@@ -35,10 +39,56 @@
   }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
+
+  /* ---------- بيانات تجريبية (للمعاينة بس: ?demo=1) ---------- */
+  var DEMO = {
+    settings: { cats: [
+      { id: 'home', name: 'سكن', kind: 'spend' },
+      { id: 'food', name: 'أكل وشرب', kind: 'spend' },
+      { id: 'trans', name: 'مواصلات', kind: 'spend' },
+      { id: 'bills', name: 'فواتير', kind: 'spend' },
+      { id: 'health', name: 'صحة', kind: 'spend' },
+      { id: 'fun', name: 'ترفيه', kind: 'spend' },
+      { id: 'edu', name: 'تعليم', kind: 'spend' }
+    ] },
+    tx: (function () {
+      var rows = [
+        ['home', 'إيجار', 2400, '', '2026-12-01'],
+        ['home', 'كهربا', 430, '', '2026-12-04'],
+        ['home', 'غاز ومية', 210, '', '2026-12-06'],
+        ['food', 'سوبرماركت', 620, 'سبينس', '2026-12-03'],
+        ['food', 'سوبرماركت', 380, 'كارفور', '2026-12-12'],
+        ['food', 'سوبرماركت', 240, 'أوفر', '2026-12-19'],
+        ['food', 'مطاعم', 420, 'أبو طارق', '2026-12-07'],
+        ['food', 'مطاعم', 200, 'حضرموت', '2026-12-21'],
+        ['food', 'قهوة', 320, 'ستاربكس', '2026-12-09'],
+        ['trans', 'بنزين', 480, 'موبيل', '2026-12-02'],
+        ['trans', 'بنزين', 300, 'توتال', '2026-12-17'],
+        ['trans', 'أوبر', 420, '', '2026-12-11'],
+        ['trans', 'صيانة', 150, 'ورشة', '2026-12-23'],
+        ['bills', 'موبايل', 380, 'فودافون', '2026-12-05'],
+        ['bills', 'إنترنت', 250, 'وي', '2026-12-05'],
+        ['bills', 'اشتراكات', 400, 'نتفليكس', '2026-12-08'],
+        ['bills', 'اشتراكات', 235, 'سبوتيفاي', '2026-12-08'],
+        ['health', 'صيدلية', 460, 'العزبي', '2026-12-14'],
+        ['health', 'دكتور', 260, 'د. سامي', '2026-12-15'],
+        ['fun', 'خروجات', 360, '', '2026-12-20'],
+        ['fun', 'سينما', 220, 'سينيما مول', '2026-12-27'],
+        ['edu', 'كورس', 400, 'يوديمي', '2026-12-10']
+      ];
+      var out = rows.map(function (r, i) {
+        return { id: 'd' + i, t: 'out', a: r[2], c: r[0], n: r[1], p: r[3], d: r[4], ts: 0, tk: '' };
+      });
+      out.push({ id: 'inc', t: 'in', a: 12000, c: 'personal', n: 'مرتب', p: '', d: '2026-12-01', ts: 0, tk: 'income' });
+      return out;
+    })()
+  };
+
   /* ---------- بيانات التطبيق ---------- */
   var IMPORT_KEY = 'masareef.graphPreview.v1';
   var SOURCE = 'app';
   function loadRaw() {
+    if (/[?&]demo=1/.test(location.search)) { SOURCE = 'demo'; return DEMO; }
     var raw = null, imported = null;
     try { raw = localStorage.getItem(KEY); } catch (e) {}
     try { imported = localStorage.getItem(IMPORT_KEY); } catch (e) {}
@@ -127,12 +177,28 @@
   }
 
   /* ---------- ترتيب ---------- */
+  var F = { root: 26, rootAmt: 22, cat: 22, catAmt: 18, leaf: 21 };
+
+  function edgePath(a, b, bend) {
+    var dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+    var ux = dx / d, uy = dy / d;
+    var x1 = a.x + ux * (a.r + 2), y1 = a.y + uy * (a.r + 2);
+    var x2 = b.x - ux * (b.r + 5), y2 = b.y - uy * (b.r + 5);
+    var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    var k = (bend == null ? 0.12 : bend) * d;
+    var cx = mx - uy * k, cy = my + ux * k;
+    return {
+      d: 'M' + x1.toFixed(1) + ' ' + y1.toFixed(1) + 'Q' + cx.toFixed(1) + ' ' + cy.toFixed(1) + ' ' + x2.toFixed(1) + ' ' + y2.toFixed(1),
+      mx: (x1 + 2 * cx + x2) / 4, my: (y1 + 2 * cy + y2) / 4
+    };
+  }
+
   function layout(tree) {
     var expand = state.expand;
-    var maxLeaves = expand ? 5 : 3;
+    var maxLeaves = expand ? 4 : 2;
     var nodes = [], links = [];
     var total = tree.total || 1;
-    var root = { id: 'root', type: 'root', label: 'المصاريف الكلية', v: tree.total, x: 0, y: 0, r: 68, color: '#1A1D1F', depth: 0 };
+    var root = { id: 'root', type: 'root', label: 'المصاريف الكلية', v: tree.total, x: 0, y: 0, r: 66, color: ROOT_COLOR, depth: 0 };
     nodes.push(root);
 
     var cats = tree.cats.slice().map(function (c) {
@@ -148,16 +214,16 @@
     });
     if (cats.length > MAX_CATS) {
       var tail = cats.slice(MAX_CATS - 1);
-      var agg = { id: '_rest', name: 'باقي التصنيفات', v: tail.reduce(function (a, c) { return a + c.v; }, 0), leaves: [], tx: [], places: {}, agg: true };
+      var agg = { id: '_rest', name: 'باقي الفئات', v: tail.reduce(function (a, c) { return a + c.v; }, 0), leaves: [], tx: [], places: {}, agg: true };
       cats = cats.slice(0, MAX_CATS - 1).concat([agg]);
     }
     var maxCat = cats.reduce(function (m, c) { return Math.max(m, c.v); }, 1);
     var maxLeaf = 1;
     cats.forEach(function (c) { (c.leaves || []).forEach(function (l) { maxLeaf = Math.max(maxLeaf, l.v); }); });
 
-    var shrink = cats.length <= 5 ? 0.84 : 1;
-    var gap = 0.09;
-    var weights = cats.map(function (c) { return Math.max(c.v, total * 0.1); });
+    var shrink = cats.length <= 5 ? 0.86 : 1;
+    var gap = 0.13;
+    var weights = cats.map(function (c) { return Math.max(c.v, total * 0.09); });
     var wsum = weights.reduce(function (a, b) { return a + b; }, 0);
     var free = Math.PI * 2 - gap * cats.length;
     var angle = -Math.PI / 2;
@@ -165,47 +231,76 @@
     cats.forEach(function (c, i) {
       var slot = free * (weights[i] / wsum);
       var a = angle + slot / 2;
-      var r = 18 + 24 * Math.sqrt(c.v / maxCat);
+      var hue = HUES[i % HUES.length];
+      var r = 33 + 13 * Math.sqrt(c.v / maxCat);
       var node = {
-        id: 'c:' + c.id, type: 'cat', label: c.name, v: c.v, x: Math.cos(a) * RX1 * shrink, y: Math.sin(a) * RY1 * shrink,
-        r: r, color: c.agg ? '#8A8A92' : PALETTE[i % PALETTE.length], depth: 1, angle: a, cat: c
+        id: 'c:' + c.id, type: 'cat', label: c.name, v: c.v,
+        x: Math.cos(a) * RX1 * shrink, y: Math.sin(a) * RY1 * shrink,
+        r: r, color: c.agg ? '#9A9AA2' : catColor(hue), hue: hue, depth: 1, angle: a, cat: c
       };
       nodes.push(node);
       links.push({ from: root, to: node, color: node.color, pct: pct(c.v, total) });
 
       var leaves = (c.leaves || []).slice();
-      /* فرع فيه بند واحد بنفس قيمة التصنيف = نفس الحاجة، مش بيتكرر */
       if (leaves.length === 1 && Math.abs(leaves[0].v - c.v) < 0.01) leaves = [];
-      if (!expand && i >= 4) { angle += slot + gap; return; }
       if (!leaves.length) { angle += slot + gap; return; }
-      var lg = 0.06, lav = Math.max(0.1, slot - lg * (leaves.length + 1));
-      var lw = leaves.map(function (l) { return Math.max(l.v, c.v * 0.14); });
-      var lws = lw.reduce(function (a, b) { return a + b; }, 0);
-      var la = angle + lg;
+      var n = leaves.length;
+      /* فانلة متماثلة، محور الفرع نفسه فاضي عشان اسم الفرع يقف عليه */
+      var st = Math.max(0.3, Math.min(0.44, slot * 0.5));
+      var offs = [st, -st, st * 1.85, -st * 1.85, st * 2.6, -st * 2.6];
       leaves.forEach(function (l, j) {
-        var ls = lav * (lw[j] / lws);
-        var aa = leaves.length === 1 ? a : la + ls / 2;
+        var aa = a + offs[j % offs.length];
         var even = (j % 2 === 0);
         var rx = (even ? RX2 : RX2B) * shrink, ry = (even ? RY2 : RY2B) * shrink;
-        var lr = 8 + 11 * Math.sqrt(l.v / maxLeaf);
+        var lr = 13 + 8 * Math.sqrt(l.v / maxLeaf);
         var ln = {
           id: 'l:' + c.id + ':' + l.id, type: 'leaf', label: l.name, v: l.v,
-          x: Math.cos(aa) * rx, y: Math.sin(aa) * ry, r: lr, color: node.color,
+          x: Math.cos(aa) * rx, y: Math.sin(aa) * ry, r: lr,
+          color: l.rest ? restColor(hue) : leafColor(hue),
           depth: 2, angle: aa, leaf: l, cat: c
         };
         nodes.push(ln);
-        links.push({ from: node, to: ln, color: node.color });
-        la += ls + lg;
+        links.push({ from: node, to: ln, color: catColor(hue) });
       });
       angle += slot + gap;
     });
-    var maxLeaves = 0;
-    cats.forEach(function (c) { maxLeaves = Math.max(maxLeaves, (c.leaves || []).length); });
-    return { nodes: nodes, links: links, root: root, maxLeaves: maxLeaves };
+    return { nodes: nodes, links: links, root: root };
   }
 
-  function tw(txt, size) { return String(txt || '').length * size * 0.56; }
-  function bounds(nodes) {
+  /* الأسماء: كل اسم برّه العقدة على نفس خط الشعاع، ومفيش اسم على عقدة */
+  function labelBox(o) {
+    var x1 = o.anchor === 'end' ? o.x : (o.anchor === 'start' ? o.x - o.w : o.x - o.w / 2);
+    return { x1: x1, x2: x1 + o.w, y1: o.y - o.top, y2: o.y + o.bot };
+  }
+
+  function placeLabels(nodes) {
+    var out = {};
+    nodes.forEach(function (n) {
+      var co = Math.cos(n.angle || 0), si = Math.sin(n.angle || 0);
+      var right = co >= 0;
+      if (n.type === 'root') {
+        out[n.id] = { x: n.x, y: n.y + n.r + 40, anchor: 'middle', w: Math.max(tw(n.label, F.root), tw(fmt(n.v) + ' جنيه', F.rootAmt)), top: 21, bot: 48 };
+        return;
+      }
+      if (n.type === 'cat') {
+        /* الاسم على محور الفرع نفسه، برّه العقدة، والبنود متوزعة على الجانبين */
+        var w = Math.max(tw(n.label, F.cat), tw(fmt(n.v), F.catAmt));
+        var d = n.r + Math.abs(co) * (w / 2) + Math.abs(si) * 26 + 14;
+        out[n.id] = { x: n.x + co * d, y: n.y + si * d + 6, anchor: 'middle', w: w, top: 19, bot: 28 };
+        return;
+      }
+      out[n.id] = {
+        x: n.x + (right ? n.r + 10 : -(n.r + 10)), y: n.y + 7,
+        anchor: right ? 'end' : 'start', w: tw(n.label, F.leaf), top: 16, bot: 6,
+        hidden: !state.expand
+      };
+    });
+    return out;
+  }
+
+  function tw(txt, size) { return String(txt || '').length * size * 0.62; }
+
+  function bounds(nodes, labels) {
     var minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
     function add(x1, y1, x2, y2) {
       minX = Math.min(minX, x1); maxX = Math.max(maxX, x2);
@@ -213,21 +308,12 @@
     }
     nodes.forEach(function (n) {
       add(n.x - n.r, n.y - n.r, n.x + n.r, n.y + n.r);
-      if (n.type === 'root') {
-        var rw = Math.max(tw('المصاريف', 22), tw(fmt(n.v) + ' جنيه', 23)) / 2;
-        add(n.x - rw, n.y - 24, n.x + rw, n.y + n.r + 36);
-      } else if (n.type === 'cat') {
-        var cw = Math.max(tw(n.label, 25), tw(fmt(n.v), 20)) / 2;
-        add(n.x - cw, n.y - n.r - 62, n.x + cw, n.y + n.r + 70);
-      } else {
-        var co = Math.cos(n.angle);
-        var lx = n.x + co * (n.r + 10);
-        var w = Math.max(tw(n.label, 21), tw(fmt(n.v), 18));
-        if (co >= 0) add(lx - 4, n.y - 22, lx + w + 6, n.y + 30);
-        else add(lx - w - 6, n.y - 22, lx + 4, n.y + 30);
-      }
+      var lb = labels[n.id];
+      if (!lb || lb.hidden || n.type === 'leaf') return;
+      var bx = labelBox(lb);
+      add(bx.x1, bx.y1, bx.x2, bx.y2);
     });
-    var pad = 14;
+    var pad = 22;
     return { x: minX - pad, y: minY - pad, w: Math.max(240, maxX - minX + pad * 2), h: Math.max(240, maxY - minY + pad * 2) };
   }
 
@@ -259,54 +345,59 @@
     renderBelow(tree);
 
     var g = layout(tree);
-    var b = bounds(g.nodes);
+    var labels = placeLabels(g.nodes);
+    var b = bounds(g.nodes, labels);
     var svg = svgEl('map');
     /* مساحة زيادة تحت عشان سطر التلميح ميغطيش آخر اسم */
-    svg.setAttribute('viewBox', [b.x, b.y, b.w, b.h + 72].join(' '));
+    svg.setAttribute('viewBox', [b.x, b.y, b.w, b.h + 64].join(' '));
 
     var parts = [];
     parts.push('<defs>'
-      + '<filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#0E1F1B" flood-opacity="0.15"/></filter>'
-      + '<pattern id="dots" width="30" height="30" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.5" fill="#D9D9E0"/></pattern>'
+      + '<filter id="soft" x="-70%" y="-70%" width="240%" height="240%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#10241F" flood-opacity="0.15"/></filter>'
+      + '<pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="1.4" cy="1.4" r="1.4" fill="#DADAE2"/></pattern>'
       + '</defs>');
-    parts.push('<rect x="' + b.x + '" y="' + b.y + '" width="' + b.w + '" height="' + b.h + '" fill="url(#dots)" opacity=".5"/>');
+    parts.push('<rect x="' + b.x + '" y="' + b.y + '" width="' + b.w + '" height="' + b.h + '" fill="url(#dots)" opacity=".45"/>');
     parts.push('<g id="vp">');
 
+    var pcts = [];
     g.links.forEach(function (l) {
-      var w = l.from.type === 'root' ? 2.6 : 1.6;
-      var op = l.from.type === 'root' ? '.45' : '.28';
-      parts.push('<line x1="' + l.from.x.toFixed(1) + '" y1="' + l.from.y.toFixed(1) + '" x2="' + l.to.x.toFixed(1) + '" y2="' + l.to.y.toFixed(1) + '" stroke="' + l.color + '" stroke-opacity="' + op + '" stroke-width="' + w + '" stroke-linecap="round"/>');
+      var fromRoot = l.from.type === 'root';
+      var e = edgePath(l.from, l.to, fromRoot ? 0.09 : 0.14);
+      parts.push('<path d="' + e.d + '" fill="none" stroke="' + l.color + '" stroke-opacity="' + (fromRoot ? '0.55' : '0.45') + '" stroke-width="' + (fromRoot ? '2.1' : '1.5') + '" stroke-linecap="round"/>');
+      if (l.pct != null) {
+        var t1 = 0.62, px = l.from.x + (l.to.x - l.from.x) * t1, py = l.from.y + (l.to.y - l.from.y) * t1;
+        var rlb = labels['root'];
+        if (rlb && py > rlb.y - 26 && py < rlb.y + 46 && px > rlb.x - rlb.w / 2 - 30 && px < rlb.x + rlb.w / 2 + 30) {
+          px = l.from.x + (l.to.x - l.from.x) * 0.84; py = l.from.y + (l.to.y - l.from.y) * 0.84;
+        }
+        pcts.push(labelText(px, py + 6, 'middle', 18, 800, l.color, l.pct + '%'));
+      }
     });
 
+    var topLabels = [];
     g.nodes.forEach(function (n) {
-      var dim = state.selected && !isRelated(n) ? ' opacity=".3"' : '';
+      var dim = state.selected && !isRelated(n) ? ' opacity=".32"' : '';
+      var lb = labels[n.id];
       parts.push('<g class="node" data-id="' + esc(n.id) + '"' + dim + '>');
       parts.push('<circle cx="' + n.x.toFixed(1) + '" cy="' + n.y.toFixed(1) + '" r="' + n.r.toFixed(1) + '" fill="' + n.color + '" filter="url(#soft)"/>');
-      parts.push('<circle cx="' + n.x.toFixed(1) + '" cy="' + (n.y - n.r * 0.28).toFixed(1) + '" r="' + (n.r * 0.62).toFixed(1) + '" fill="#fff" opacity=".15"/>');
-      if (n.type === 'root') {
-        parts.push('<text x="' + n.x + '" y="' + (n.y - 4) + '" text-anchor="middle" font-size="22" font-weight="800" fill="#fff">المصاريف</text>');
-        parts.push('<text x="' + n.x + '" y="' + (n.y + 20) + '" text-anchor="middle" font-size="22" font-weight="800" fill="#fff">الكلية</text>');
-        parts.push(labelText(n.x, n.y + n.r + 30, 'middle', 23, 800, '#111214', fmt(n.v) + ' جنيه'));
-      } else if (n.type === 'cat') {
-        var down = Math.sin(n.angle) >= 0;
-        var ty = down ? n.y + n.r + 26 : n.y - n.r - 36;
-        parts.push(labelText(n.x, ty, 'middle', 25, 800, '#111214', n.label));
-        parts.push(labelText(n.x, ty + 24, 'middle', 20, 700, '#6E6E76', fmt(n.v)));
-
-      } else {
-        var co = Math.cos(n.angle), so = Math.sin(n.angle);
-        var anchor = co >= 0 ? 'end' : 'start';
-        var lx = n.x + co * (n.r + 10), ly = n.y + so * (n.r + 10) + 7;
-        parts.push('<g class="leaf-lbl">' + labelText(lx, ly, anchor, 20, 700, '#43434B', n.label)
-          + labelText(lx, ly + 21, anchor, 17, 700, '#9A9AA2', fmt(n.v)) + '</g>');
-      }
       parts.push('</g>');
+      if (n.type === 'root') {
+        topLabels.push(labelText(n.x, lb.y, 'middle', F.root, 800, '#111214', n.label));
+        topLabels.push(labelText(n.x, lb.y + 27, 'middle', F.rootAmt, 700, '#6E6E76', fmt(n.v) + ' جنيه'));
+      } else if (n.type === 'cat') {
+        topLabels.push(labelText(lb.x, lb.y, lb.anchor, F.cat, 800, '#111214', n.label));
+        topLabels.push(labelText(lb.x, lb.y + 21, lb.anchor, F.catAmt, 700, '#7A7A83', fmt(n.v)));
+      } else if (!lb.hidden) {
+        topLabels.push(labelText(lb.x, lb.y, lb.anchor, F.leaf, 700, '#3F3F48', n.label));
+      }
     });
 
+    parts = parts.concat(topLabels);
+    parts = parts.concat(pcts);
     parts.push('</g>');
     svg.innerHTML = parts.join('');
     state.layout = g;
-    state.sparse = g.nodes.length <= 18 && (g.maxLeaves || 0) <= 2;
+    state.sparse = g.nodes.length <= 9;
     applyView();
   }
 
@@ -314,7 +405,7 @@
     var top = tree.cats.slice(0, 3);
     var max = top.length ? top[0].v : 1;
     svgEl('belowRows').innerHTML = top.map(function (c, i) {
-      var color = PALETTE[i % PALETTE.length];
+      var color = catColor(HUES[i % HUES.length]);
       return '<div class="brow"><span class="dot" style="background:' + color + '"></span>'
         + '<span class="nm">' + esc(c.name) + '</span>'
         + '<span class="track"><i style="width:' + Math.max(4, Math.round(c.v / max * 100)) + '%;background:' + color + '"></i></span>'
@@ -480,7 +571,7 @@
 
     if (node.type === 'root') {
       var rows = tree.cats.map(function (c, i) {
-        return '<div class="r"><span class="dot" style="background:' + PALETTE[i % PALETTE.length] + '"></span><span class="n">' + esc(c.name) + '</span><span class="p">' + pct(c.v, tree.total) + '%</span><span class="a num">' + fmt(c.v) + '</span></div>';
+        return '<div class="r"><span class="dot" style="background:' + catColor(HUES[i % HUES.length]) + '"></span><span class="n">' + esc(c.name) + '</span><span class="p">' + pct(c.v, tree.total) + '%</span><span class="a num">' + fmt(c.v) + '</span></div>';
       }).join('');
       openSheet('المصاريف الكلية',
         '<div class="bigamt"><div><span class="v num">' + fmt(tree.total) + '</span><span class="u">جنيه</span></div>'
