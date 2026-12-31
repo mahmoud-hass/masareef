@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="مصاريفي">
 <meta name="format-detection" content="telephone=no">
 <meta name="description" content="تطبيق مصاريفي: تسجيل المصروف والدخل، الميزانية، الديون، والتحليل. بياناتك على جهازك، ومعاك نسخة احتياطية.">
-<meta name="app-build" content="masareef-4.1-20270101">
+<meta name="app-build" content="masareef-4.1-20270101b">
 
 
 
@@ -238,10 +238,10 @@ h1,h2,h3,p{margin:0}
 <style>html,body{margin:0;padding:0;background:#F4F4F6}body{min-height:100dvh}</style>
 </head><body>
 <div id="mf-host"></div>
-<script src="chat-engine.js"></script>
-<script src="classifier.js"></script>
-<script src="model-weights.js"></script>
-<script src="app3.js"></script>
+<script src="chat-engine.js?v=4"></script>
+<script src="classifier.js?v=4"></script>
+<script src="model-weights.js?v=4"></script>
+<script src="app3.js?v=4"></script>
 
 <script>
 (function () {
@@ -264,7 +264,7 @@ if ('serviceWorker' in navigator) {
   var hadCtl = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadCtl) location.reload(); });
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('sw.js').then(function (reg) {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
       if (reg && reg.update) reg.update();
     }).catch(function () {});
   });
