@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="خريطة المصاريف">
-<meta name="app-build" content="masareef-4.1-graph-glass">
+<meta name="app-build" content="masareef-4.1-graph-glass-2">
 <style>
 :root{
   --bg:#F4F4F6;
@@ -195,6 +195,11 @@ body{background-color:var(--bg);background-image:
 .nav .active{color:var(--green);font-weight:800}
 .nav svg{width:25px;height:25px;display:block}
 .below{margin-bottom:8px}
+
+/* لمعة اللمس: الكورة بتضغط شوية وترجع */
+.map svg .node{transform-box:fill-box;transform-origin:center;transition:transform .26s cubic-bezier(.2,.85,.3,1.35)}
+.map svg .node.press{transform:scale(.93);transition:transform .09s ease-out}
+.map svg.dragging .node{transition:none}
 </style>
 </head>
 <body>
@@ -285,7 +290,7 @@ body{background-color:var(--bg);background-image:
   <div class="sbody" id="sheetBody"></div>
 </div>
 
-<script src="map.js?v=2"></script>
+<script src="map.js?v=3"></script>
 <script>
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(function () {});

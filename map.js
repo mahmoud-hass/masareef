@@ -348,7 +348,10 @@
     return { x: minX - pad, y: minY - pad, w: Math.max(240, maxX - minX + pad * 2), h: Math.max(240, maxY - minY + pad * 2) };
   }
 
-  var state = { ym: null, view: { k: 1, x: 0, y: 0 }, tree: null, selected: null, layout: null, expand: false };
+  var state = { ym: null, view: { k: 1, x: 0, y: 0 }, vs: { k: 1, x: 0, y: 0 }, drag: false, lastMove: 0,
+    tree: null, selected: null, layout: null, expand: false,
+    pvx: 0, pvy: 0, psamp: [],
+    mo: { raf: 0, last: 0, nodes: {}, links: [], plbl: [], nlbl: [] }, ph: { vx: 0, vy: 0, on: false } };
   function svgEl(id) { return document.getElementById(id); }
 
   function render() {
@@ -388,14 +391,15 @@
       + '<pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="1.4" cy="1.4" r="1.4" fill="#DADAE2"/></pattern>'
       + '<filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="6"/></filter>'
       + '</defs>');
-    parts.push('<rect x="' + b.x + '" y="' + b.y + '" width="' + b.w + '" height="' + b.h + '" fill="url(#dots)" opacity=".45"/>');
+    var bp = 360;
+    parts.push('<rect x="' + (b.x - bp) + '" y="' + (b.y - bp) + '" width="' + (b.w + bp * 2) + '" height="' + (b.h + bp * 2) + '" fill="url(#dots)" opacity=".45"/>');
     parts.push('<g id="vp">');
 
     var pcts = [];
-    g.links.forEach(function (l) {
+    g.links.forEach(function (l, li) {
       var fromRoot = l.from.type === 'root';
       var e = edgePath(l.from, l.to, fromRoot ? 0.09 : 0.14);
-      parts.push('<path d="' + e.d + '" fill="none" stroke="' + l.color + '" stroke-opacity="' + (fromRoot ? '0.55' : '0.45') + '" stroke-width="' + (fromRoot ? '2.1' : '1.5') + '" stroke-linecap="round"/>');
+      parts.push('<path data-lnk="' + li + '" d="' + e.d + '" fill="none" stroke="' + l.color + '" stroke-opacity="' + (fromRoot ? '0.55' : '0.45') + '" stroke-width="' + (fromRoot ? '2.1' : '1.5') + '" stroke-linecap="round"/>');
       if (l.pct != null) {
         var dx = l.to.x - l.from.x, dy = l.to.y - l.from.y;
         var dist = Math.hypot(dx, dy) || 1;
@@ -415,7 +419,7 @@
           g++;
         }
         if (onRootLbl()) px = rlb.x + (dx >= 0 ? 1 : -1) * (rlb.w / 2 + 26);
-        pcts.push(labelText(px, py + 6, 'middle', 18, 800, l.color, l.pct + '%'));
+        pcts.push('<g class="plbl" data-plbl="' + li + '">' + labelText(px, py + 6, 'middle', 18, 800, l.color, l.pct + '%') + '</g>');
       }
     });
 
@@ -447,6 +451,7 @@
       var dim = state.selected && !isRelated(n) ? ' opacity=".32"' : '';
       var lb = labels[n.id];
       parts.push('<g class="node" data-id="' + esc(n.id) + '"' + dim + '>');
+      parts.push('<g class="art" data-art="' + esc(n.id) + '">');
       parts.push('<ellipse cx="' + n.x.toFixed(1) + '" cy="' + (n.y + n.r * 0.86).toFixed(1) + '" rx="' + (n.r * 0.78).toFixed(1) + '" ry="' + (n.r * 0.3).toFixed(1) + '" fill="' + n.color + '" opacity=".38" filter="url(#' + cid + ')"/>');
       parts.push('<ellipse cx="' + n.x.toFixed(1) + '" cy="' + (n.y + n.r * 0.95).toFixed(1) + '" rx="' + (n.r * 0.9).toFixed(1) + '" ry="' + (n.r * 0.22).toFixed(1) + '" fill="#10241F" opacity=".16" filter="url(#glow)"/>');
       parts.push('<circle cx="' + n.x.toFixed(1) + '" cy="' + n.y.toFixed(1) + '" r="' + n.r.toFixed(1) + '" fill="url(#' + gid + ')"/>');
@@ -456,15 +461,16 @@
         parts.push('<ellipse cx="' + (n.x - n.r * 0.32).toFixed(1) + '" cy="' + (n.y - n.r * 0.46).toFixed(1) + '" rx="' + (n.r * 0.21).toFixed(1) + '" ry="' + (n.r * 0.14).toFixed(1) + '" fill="#fff" opacity=".92" transform="rotate(-22 ' + n.x.toFixed(1) + ' ' + n.y.toFixed(1) + ')"/>');
         parts.push('<circle cx="' + (n.x - n.r * 0.5).toFixed(1) + '" cy="' + (n.y - n.r * 0.2).toFixed(1) + '" r="' + Math.max(0.7, n.r * 0.075).toFixed(1) + '" fill="#fff" opacity=".7"/>');
       }
-      parts.push('</g>');
+      parts.push('</g></g>');
       if (n.type === 'root') {
-        topLabels.push(labelText(lb.x, lb.y, 'middle', lb.size, 800, '#111214', n.label));
-        topLabels.push(labelText(lb.x, lb.y + lb.amt * 1.28, 'middle', lb.amt, 700, '#6E6E76', fmt(n.v) + ' جنيه'));
+        topLabels.push('<g class="nlbl" data-nlbl="root">'
+          + labelText(lb.x, lb.y, 'middle', lb.size, 800, '#111214', n.label)
+          + labelText(lb.x, lb.y + lb.amt * 1.28, 'middle', lb.amt, 700, '#6E6E76', fmt(n.v) + ' جنيه') + '</g>');
       } else if (n.type === 'cat') {
-        topLabels.push('<g class="lbl">' + labelText(lb.x, lb.y, 'middle', lb.size, 800, '#111214', n.label)
-          + labelText(lb.x, lb.y + lb.amt * 1.35, 'middle', lb.amt, 700, '#7A7A83', fmt(n.v)) + '</g>');
+        topLabels.push('<g class="nlbl" data-nlbl="' + esc(n.id) + '"><g class="lbl">' + labelText(lb.x, lb.y, 'middle', lb.size, 800, '#111214', n.label)
+          + labelText(lb.x, lb.y + lb.amt * 1.35, 'middle', lb.amt, 700, '#7A7A83', fmt(n.v)) + '</g></g>');
       } else {
-        topLabels.push('<g class="lbl">' + labelText(lb.x, lb.y, 'middle', lb.size, 700, '#3F3F48', n.label) + '</g>');
+        topLabels.push('<g class="nlbl" data-nlbl="' + esc(n.id) + '"><g class="lbl">' + labelText(lb.x, lb.y, 'middle', lb.size, 700, '#3F3F48', n.label) + '</g></g>');
       }
     });
 
@@ -475,7 +481,8 @@
     svg.innerHTML = parts.join('');
     state.layout = g;
     state.sparse = g.nodes.length <= 9;
-    applyView();
+    collectMotion(g);
+    applyView(true);
   }
 
   function renderBelow(tree) {
@@ -549,13 +556,19 @@
     return true;
   }
 
-  function applyView() {
+  function applyView(snap) {
+    var v = state.view, svg = svgEl('map'), vs = state.vs;
+    if (svg) { svg.classList.toggle('zoomed', v.k >= 1.25 || !!state.sparse); svg.classList.toggle('labels', v.k >= 1.12); }
+    if (snap) { vs.k = v.k; vs.x = v.x; vs.y = v.y; }
+    paintView();
+    kick();
+  }
+
+  function paintView() {
     var vp = document.querySelector('#map #vp');
     if (!vp) return;
-    var v = state.view;
-    var svg = svgEl('map');
-    if (svg) { svg.classList.toggle('zoomed', v.k >= 1.25 || !!state.sparse); svg.classList.toggle('labels', v.k >= 1.12); }
-    vp.setAttribute('transform', 'translate(' + v.x.toFixed(1) + ' ' + v.y.toFixed(1) + ') scale(' + v.k.toFixed(3) + ')');
+    var s = state.vs;
+    vp.setAttribute('transform', 'translate(' + s.x.toFixed(2) + ' ' + s.y.toFixed(2) + ') scale(' + s.k.toFixed(4) + ')');
   }
 
   /* ---------- تفاعل ---------- */
@@ -569,19 +582,202 @@
     return Math.max(vb.w / Math.max(1, rect.width), vb.h / Math.max(1, rect.height));
   }
 
+  /* ---------- حدود الخريطة: الكور ما تخرجش برّه الشاشة ---------- */
+  function contentExtent() {
+    var g = state.layout;
+    if (!g || !g.nodes || !g.nodes.length) return { minX: -460, minY: -460, maxX: 460, maxY: 460 };
+    var minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+    g.nodes.forEach(function (n) {
+      minX = Math.min(minX, n.x - n.r); maxX = Math.max(maxX, n.x + n.r);
+      minY = Math.min(minY, n.y - n.r); maxY = Math.max(maxY, n.y + n.r);
+    });
+    var pad = 54;
+    return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+  }
+  function viewBounds() {
+    var vb = currentVB(), k = state.view.k, m = 10;
+    var e = contentExtent();
+    var slackX = vb.w * 0.30, slackY = vb.h * 0.24;
+    var loX, hiX, loY, hiY;
+    if ((e.maxX - e.minX) * k >= vb.w) { loX = vb.x + vb.w - e.maxX * k; hiX = vb.x - e.minX * k; }
+    else { loX = vb.x + m - e.minX * k - slackX; hiX = vb.x + vb.w - m - e.maxX * k + slackX; }
+    if ((e.maxY - e.minY) * k >= vb.h) { loY = vb.y + vb.h - e.maxY * k; hiY = vb.y - e.minY * k; }
+    else { loY = vb.y + m - e.minY * k - slackY; hiY = vb.y + vb.h - m - e.maxY * k + slackY; }
+    if (loX > hiX) { loX = hiX = (loX + hiX) / 2; }
+    if (loY > hiY) { loY = hiY = (loY + hiY) / 2; }
+    return { loX: loX, hiX: hiX, loY: loY, hiY: hiY };
+  }
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  /* مقاومة مطّاطية: بتمشي مع صباعه، وبترجع بالراحة */
+  function rubber(v, lo, hi) {
+    if (v < lo) { var d = lo - v; return lo - (d * 0.42) / (1 + d / 210); }
+    if (v > hi) { var e = v - hi; return hi + (e * 0.42) / (1 + e / 210); }
+    return v;
+  }
+
+  function stopPhysics() { var ph = state.ph; ph.on = false; ph.vx = 0; ph.vy = 0; }
+  function startPhysics(vx, vy) {
+    var ph = state.ph;
+    ph.on = true; ph.vx = vx || 0; ph.vy = vy || 0;
+    kick();
+  }
+  function settle() { startPhysics(0, 0); }
+
+  /* ---------- حركة ناعمة + وصلات مرنة ---------- */
+  function collectMotion(g) {
+    var svg = svgEl('map'), mo = state.mo, i;
+    mo.nodes = {};
+    g.nodes.forEach(function (n) { mo.nodes[n.id] = { n: n, ox: 0, oy: 0, vx: 0, vy: 0, el: null }; });
+    var arts = svg.querySelectorAll('g.art');
+    for (i = 0; i < arts.length; i++) {
+      var aid = arts[i].getAttribute('data-art'), an = mo.nodes[aid];
+      if (an) an.el = arts[i];
+    }
+    mo.links = [];
+    var paths = svg.querySelectorAll('path[data-lnk]');
+    for (i = 0; i < paths.length; i++) {
+      var l = g.links[Number(paths[i].getAttribute('data-lnk'))];
+      if (!l) continue;
+      mo.links.push({ el: paths[i], from: l.from.id, to: l.to.id, bend: (l.from.type === 'root' ? 0.09 : 0.14) });
+    }
+    mo.plbl = [];
+    var pls = svg.querySelectorAll('g.plbl');
+    for (i = 0; i < pls.length; i++) {
+      var txt = pls[i].querySelector('text');
+      var lj = g.links[Number(pls[i].getAttribute('data-plbl'))];
+      if (!txt || !lj) continue;
+      var x0 = Number(txt.getAttribute('x')), y0 = Number(txt.getAttribute('y'));
+      var dx = lj.to.x - lj.from.x, dy = lj.to.y - lj.from.y, dd = Math.hypot(dx, dy) || 1;
+      var t = ((x0 - lj.from.x) * dx + (y0 - lj.from.y) * dy) / (dd * dd);
+      mo.plbl.push({ el: txt, from: lj.from.id, to: lj.to.id, t: Math.max(0, Math.min(1, t)), x0: x0, y0: y0 });
+    }
+    mo.nlbl = [];
+    var nls = svg.querySelectorAll('g.nlbl');
+    for (i = 0; i < nls.length; i++) mo.nlbl.push({ el: nls[i], id: nls[i].getAttribute('data-nlbl') });
+    state.drag = false;
+  }
+
+  function kick() {
+    var mo = state.mo;
+    if (mo.raf) return;
+    mo.last = performance.now();
+    mo.raf = requestAnimationFrame(stepMotion);
+  }
+
+  function paintNodes(velX, velY) {
+    var mo = state.mo, i, o;
+    for (var id in mo.nodes) {
+      o = mo.nodes[id];
+      if (o.el) o.el.setAttribute('transform', 'translate(' + o.ox.toFixed(2) + ' ' + o.oy.toFixed(2) + ')');
+    }
+    for (i = 0; i < mo.links.length; i++) {
+      var L = mo.links[i], a = mo.nodes[L.from], b = mo.nodes[L.to];
+      if (!a || !b) continue;
+      var ax = a.n.x + a.ox, ay = a.n.y + a.oy, bx = b.n.x + b.ox, by = b.n.y + b.oy;
+      var ddx = bx - ax, ddy = by - ay, dd = Math.hypot(ddx, ddy) || 1;
+      var ux = ddx / dd, uy = ddy / dd;
+      var extra = (velX * -uy + velY * ux) * 0.0009;
+      var bend = Math.max(0.02, Math.min(0.34, L.bend + Math.max(-0.22, Math.min(0.22, extra))));
+      var e = edgePath({ x: ax, y: ay, r: a.n.r }, { x: bx, y: by, r: b.n.r }, bend);
+      L.el.setAttribute('d', e.d);
+    }
+    for (i = 0; i < mo.plbl.length; i++) {
+      var p = mo.plbl[i], pa = mo.nodes[p.from], pb = mo.nodes[p.to];
+      if (!pa || !pb) continue;
+      p.el.setAttribute('x', (p.x0 + pa.ox * (1 - p.t) + pb.ox * p.t).toFixed(1));
+      p.el.setAttribute('y', (p.y0 + pa.oy * (1 - p.t) + pb.oy * p.t).toFixed(1));
+    }
+    for (i = 0; i < mo.nlbl.length; i++) {
+      var nl = mo.nlbl[i], no = mo.nodes[nl.id];
+      if (!no) continue;
+      nl.el.setAttribute('transform', 'translate(' + no.ox.toFixed(2) + ' ' + no.oy.toFixed(2) + ')');
+    }
+  }
+
+  function stepMotion(now) {
+    var mo = state.mo, ph = state.ph, v = state.view, vs = state.vs;
+    var dt = Math.min(0.05, Math.max(0.001, (now - mo.last) / 1000));
+    mo.last = now;
+    var busy = false;
+
+    /* موميمنم + ارتداد على الحدود */
+    if (ph.on) {
+      var b = viewBounds();
+      var outX = v.x < b.loX ? b.loX - v.x : (v.x > b.hiX ? b.hiX - v.x : 0);
+      var outY = v.y < b.loY ? b.loY - v.y : (v.y > b.hiY ? b.hiY - v.y : 0);
+      if (outX || outY) {
+        ph.vx += (outX * 118 - ph.vx * 20.5) * dt;
+        ph.vy += (outY * 118 - ph.vy * 20.5) * dt;
+      } else {
+        var decay = Math.exp(-2.35 * dt);
+        ph.vx *= decay; ph.vy *= decay;
+      }
+      v.x += ph.vx * dt; v.y += ph.vy * dt;
+      var sp = Math.hypot(ph.vx, ph.vy), outMax = Math.max(Math.abs(outX), Math.abs(outY));
+      if (sp > 2 || outMax > 0.4) busy = true;
+      else {
+        ph.on = false; ph.vx = 0; ph.vy = 0;
+        v.x = clamp(v.x, b.loX, b.hiX); v.y = clamp(v.y, b.loY, b.hiY);
+      }
+    }
+
+    /* نعومة: العرض بيلحق الهدف بدل ما يقفز */
+    var f = 1 - Math.exp(-26 * dt);
+    if (Math.abs(vs.x - v.x) > 0.02 || Math.abs(vs.y - v.y) > 0.02 || Math.abs(vs.k - v.k) > 0.0004) {
+      vs.x += (v.x - vs.x) * f; vs.y += (v.y - vs.y) * f; vs.k += (v.k - vs.k) * f;
+      busy = true;
+    } else if (vs.x !== v.x || vs.y !== v.y || vs.k !== v.k) { vs.x = v.x; vs.y = v.y; vs.k = v.k; }
+    paintView();
+
+    /* الوصلات المرنة: الدواير بتتأخر شوية عن الحركة وترجع بموميمنم */
+    if (!ph.on && state.drag && now - state.lastMove > 110) {
+      ph.vx *= Math.exp(-14 * dt); ph.vy *= Math.exp(-14 * dt);
+      state.pvx *= Math.exp(-14 * dt); state.pvy *= Math.exp(-14 * dt);
+    }
+    var velX = state.drag ? state.pvx : ph.vx;
+    var velY = state.drag ? state.pvy : ph.vy;
+    for (var id in mo.nodes) {
+      var o = mo.nodes[id], n = o.n;
+      var cap = 3 + (n.depth || 0) * 8;
+      var wgt = 0.2 + (n.depth || 0) * 1.0;
+      var tx = clamp(-velX * 0.028 * wgt, -cap, cap);
+      var ty = clamp(-velY * 0.028 * wgt, -cap, cap);
+      o.vx += ((tx - o.ox) * 95 - o.vx * 13) * dt;
+      o.vy += ((ty - o.oy) * 95 - o.vy * 13) * dt;
+      o.ox += o.vx * dt; o.oy += o.vy * dt;
+      if (Math.abs(o.ox) > 0.02 || Math.abs(o.oy) > 0.02 || Math.abs(o.vx) > 0.4 || Math.abs(o.vy) > 0.4) busy = true;
+      else if (o.ox !== 0 || o.oy !== 0) { o.ox = 0; o.oy = 0; o.vx = 0; o.vy = 0; }
+    }
+    paintNodes(velX, velY);
+
+    if (busy) mo.raf = requestAnimationFrame(stepMotion);
+    else { mo.raf = 0; ph.vx = 0; ph.vy = 0; }
+  }
+
   function bindGraph() {
     var svg = svgEl('map');
     var pts = [], start = null, pinch = null, moved = false;
+    var lastT = 0, prevX = 0, prevY = 0, lastCX = 0, lastCY = 0, pressEl = null;
+
+    function clearPress() { if (pressEl) { pressEl.classList.remove('press'); pressEl = null; } }
 
     svg.addEventListener('pointerdown', function (e) {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       try { svg.setPointerCapture(e.pointerId); } catch (err) {}
+      stopPhysics();
+      state.drag = true;
       pts.push({ id: e.pointerId, x: e.clientX, y: e.clientY });
       if (pts.length === 1) {
         start = { x: e.clientX, y: e.clientY, vx: state.view.x, vy: state.view.y };
         moved = false;
+        lastT = performance.now(); prevX = state.view.x; prevY = state.view.y;
+        lastCX = e.clientX; lastCY = e.clientY; state.pvx = 0; state.pvy = 0; state.psamp = [{ t: performance.now(), x: e.clientX, y: e.clientY }];
+        var nodeEl = e.target.closest ? e.target.closest('.node') : null;
+        pressEl = nodeEl;
+        if (nodeEl) nodeEl.classList.add('press');
       } else if (pts.length === 2) {
         pinch = { d: dist(pts[0], pts[1]), k: state.view.k };
+        clearPress();
       }
       svg.classList.add('dragging');
     });
@@ -598,36 +794,62 @@
         return;
       }
       var dx = e.clientX - start.x, dy = e.clientY - start.y;
-      if (Math.abs(dx) + Math.abs(dy) > 7) moved = true;
+      if (Math.abs(dx) + Math.abs(dy) > 7) { moved = true; clearPress(); }
       if (!moved) return;
-      var u = unitsPerPx();
-      state.view.x = start.vx + dx * u;
-      state.view.y = start.vy + dy * u;
+      var u = unitsPerPx(), b = viewBounds();
+      var nx = rubber(start.vx + dx * u, b.loX, b.hiX);
+      var ny = rubber(start.vy + dy * u, b.loY, b.hiY);
+      var now = performance.now(), dts = now - lastT;
+      state.lastMove = now;
+      if (dts > 4) {
+        var vx = (nx - prevX) / dts * 1000, vy = (ny - prevY) / dts * 1000;
+        state.ph.vx = state.ph.vx * 0.62 + vx * 0.38;
+        state.ph.vy = state.ph.vy * 0.62 + vy * 0.38;
+        var ps = state.psamp;
+        ps.push({ t: now, x: e.clientX, y: e.clientY });
+        while (ps.length > 2 && now - ps[0].t > 90) ps.shift();
+        var p0 = ps[0], p1 = ps[ps.length - 1], pdt = Math.max(8, p1.t - p0.t);
+        state.pvx = (p1.x - p0.x) / pdt * 1000 * u;
+        state.pvy = (p1.y - p0.y) / pdt * 1000 * u;
+        lastT = now; prevX = nx; prevY = ny; lastCX = e.clientX; lastCY = e.clientY;
+      }
+      state.view.x = nx; state.view.y = ny;
       applyView();
     });
 
     function end(e) {
       var wasSingle = pts.length === 1;
+      var tapped = pressEl;
       pts = pts.filter(function (q) { return q.id !== e.pointerId; });
       if (!pts.length) { svg.classList.remove('dragging'); start = null; pinch = null; }
+      clearPress();
+      try { if (svg.releasePointerCapture) svg.releasePointerCapture(e.pointerId); } catch (err) {}
       if (wasSingle && !moved) {
-        var t = e.target.closest ? e.target.closest('.node') : null;
-        if (t) openNode(t.getAttribute('data-id'));
+        if (tapped) openNode(tapped.getAttribute('data-id'));
         else if (state.selected) { state.selected = null; render(); }
+        return;
+      }
+      if (!pts.length) {
+        state.drag = false;
+        var sp = Math.hypot(state.ph.vx, state.ph.vy);
+        startPhysics(sp > 25 ? state.ph.vx : 0, sp > 25 ? state.ph.vy : 0);
       }
     }
     svg.addEventListener('pointerup', end);
-    svg.addEventListener('pointercancel', function () { pts = []; start = null; pinch = null; svg.classList.remove('dragging'); });
+    svg.addEventListener('pointercancel', function () {
+      pts = []; start = null; pinch = null; clearPress(); state.drag = false;
+      svg.classList.remove('dragging'); settle();
+    });
 
     svg.addEventListener('wheel', function (e) {
       e.preventDefault();
       state.view.k = Math.min(3.4, Math.max(0.6, state.view.k * (e.deltaY < 0 ? 1.12 : 0.9)));
-      applyView();
+      applyView(); settle();
     }, { passive: false });
 
-    svgEl('zIn').onclick = function () { state.view.k = Math.min(2.6, state.view.k * 1.25); applyView(); };
-    svgEl('zOut').onclick = function () { state.view.k = Math.max(0.7, state.view.k / 1.25); applyView(); };
-    svgEl('zFit').onclick = function () { state.view = { k: 1, x: 0, y: 0 }; applyView(); };
+    svgEl('zIn').onclick = function () { state.view.k = Math.min(2.6, state.view.k * 1.25); applyView(); settle(); };
+    svgEl('zOut').onclick = function () { state.view.k = Math.max(0.7, state.view.k / 1.25); applyView(); settle(); };
+    svgEl('zFit').onclick = function () { state.view = { k: 1, x: 0, y: 0 }; applyView(); settle(); };
   }
 
   /* ---------- الشيت ---------- */
