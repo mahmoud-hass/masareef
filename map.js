@@ -143,7 +143,19 @@
       if (t.tk) return t.tk;
       return catOf(t.c).kind || 'spend';
     }
-    var isSpend = function (t) { return t.t === 'out' && kindOf(t) === 'spend'; };
+    /* سداد الديون المسجل في كروت الديون جزء من مصاريف شهره */
+    (raw && Array.isArray(raw.debts) ? raw.debts : []).forEach(function (d) {
+      if (!d || !Array.isArray(d.pays)) return;
+      d.pays.forEach(function (p, i) {
+        var a = Number(p && p.a) || 0;
+        if (!(a > 0) || !p.d) return;
+        tx.push({
+          id: 'dp:' + d.id + ':' + i + ':' + String(p.d).slice(0, 10), t: 'out', a: a, c: 'debt',
+          n: String(d.name || 'قسط'), p: '', d: String(p.d).slice(0, 10), tk: 'debt'
+        });
+      });
+    });
+    var isSpend = function (t) { return t.t === 'out' && (kindOf(t) === 'spend' || kindOf(t) === 'debt'); };
     var months = {};
     tx.forEach(function (t) { months[t.d.slice(0, 7)] = 1; });
 

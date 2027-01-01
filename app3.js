@@ -506,7 +506,8 @@ function catSel(catId) {
 }
 /* كل عملية بتشيل نوع تصنيفها وقت التسجيل (tk) عشان لو التصنيفات اتغيرت الأرقام القديمة متتحركش */
 function txKind(t) { return t.tk || (t.t === 'in' ? 'income' : catKindOf(t.c)); }
-function isSpend(t) { return t.t === 'out' && txKind(t) === 'spend'; }
+/* المصروف = فلوس خرجت من إيده فعلاً: مصروف عادي أو قسط/دين اتدفع */
+function isSpend(t) { return t.t === 'out' && (txKind(t) === 'spend' || txKind(t) === 'debt'); }
 function isMoney(t) { return txKind(t) === 'money'; }
 function isDebtPay(t) { return t.t === 'out' && txKind(t) === 'debt'; }
 /* إجمالي الأقساط/الديون في شهر — بيتعرض لوحده، ومش داخل في إجمالي المصروف */
@@ -515,7 +516,7 @@ function debtSum(ym) { return sum(txOfMonth(ym).filter(isDebtPay)); }
 /* ============ state ============ */
 const KEY = 'masareef.v1';          // نفس المفتاح القديم: بياناته اللي على تليفونه بتتقري زي ما هي          // نفس المفتاح القديم: بياناته اللي على تليفونه بتتقري زي ما هي
 const SCHEMA = 3;
-const BUILD = 'مصاريفي · نسخة 4 · 30 ديسمبر 2026';
+const BUILD = 'مصاريفي · نسخة 4.1 · 1 يناير 2027';
 const blank = () => ({ v: SCHEMA, settings: { budget: 0 }, tx: [], debts: [], bills: [], chat: [], ctx: null, saidNo: [], forgot: [], chatCtx: null, meta: { cloudAt: 0, cloudErr: '' } });
 const STORE = makeStore(OPTS.storage);
 function makeStore(ad) {
@@ -790,13 +791,34 @@ function cloudAuto() {
 /* ============ derived ============ */
 const outTx = () => S.tx.filter(isSpend);
 const inTx = () => S.tx.filter(t => t.t === 'in');
-const txOfMonth = ym => S.tx.filter(t => ymOf(t.d) === ym).sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : (b.ts || 0) - (a.ts || 0)));
+/* كل سداد مسجل في كارت الدين بيظهر كعملية في شهره — مصدر واحد للحقيقة، ومفيش تكرار */
+const debtPayRows = () => {
+  const out = [];
+  (S.debts || []).forEach(d => {
+    (d.pays || []).forEach((p, i) => {
+      const a = Number(p.a) || 0;
+      if (!(a > 0) || !p.d) return;
+      out.push({
+        id: 'dp:' + d.id + ':' + i + ':' + String(p.d).slice(0, 10),
+        t: 'out', a: a, c: 'debt', n: (d.name || 'قسط دين').slice(0, 40),
+        d: String(p.d).slice(0, 10), ts: 0, p: '', tk: 'debt', debtId: d.id
+      });
+    });
+  });
+  return out;
+};
+const txOfMonth = ym => S.tx.filter(t => ymOf(t.d) === ym)
+  .concat(debtPayRows().filter(t => ymOf(t.d) === ym))
+  .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : (b.ts || 0) - (a.ts || 0)));
 const sum = arr => arr.reduce((a, t) => a + (Number(t.a) || 0), 0);
 const spentOf = ym => sum(txOfMonth(ym).filter(isSpend));
 const incomeOf = ym => sum(txOfMonth(ym).filter(t => t.t === 'in'));
 const debtPaid = d => (d.pays || []).reduce((a, p) => a + (Number(p.a) || 0), 0);
 const debtRem = d => Math.max(0, (Number(d.total) || 0) - debtPaid(d));
 const debtLastPay = d => (d.pays || []).length ? d.pays.slice().sort((a, b) => (a.d < b.d ? 1 : -1))[0].d : null;
+/* اللي لسه عليه / اللي لسه ليه عند الناس */
+const debtOwedLeft = () => (S.debts || []).filter(d => (d.k || 'owe') === 'owe').reduce((a, d) => a + debtRem(d), 0);
+const debtMineLeft = () => (S.debts || []).filter(d => d.k === 'owed').reduce((a, d) => a + debtRem(d), 0);
 function debtFinish(d) {
   const rem = debtRem(d), inst = Number(d.installment) || 0;
   if (rem <= 0) return { months: 0, label: 'خلصت' };
@@ -933,7 +955,8 @@ function txRow(t, opts) {
   const isOut = t.t === 'out';
   const name = t.n && t.n.trim() ? t.n : (isOut ? c.name : 'دخل');
   const sub = isOut ? `${dayLabel(t.d)} · ${c.name}` : `${dayLabel(t.d)} · دخل`;
-  return `<div class="tx" data-act="editTx" data-id="${t.id}">
+  const act = t.debtId ? `data-act="openDebt" data-id="${esc(t.debtId)}"` : `data-act="editTx" data-id="${t.id}"`;
+  return `<div class="tx" ${act}>
     <div class="tx-ico">${isOut ? catIcon(c) : I.down2}</div>
     <div class="tx-main"><div class="tx-name">${esc(name)}</div><div class="tx-sub">${esc(sub)}</div></div>
     <div class="tx-amt ${isOut ? 'out' : 'in'}"><span class="num">${isOut ? '−' : '+'}${fmt(t.a)}</span></div>
@@ -1145,27 +1168,39 @@ function viewHome() {
   const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
   const perDay = budget > 0 && rest > 0 ? rest / daysLeft : 0;
   const debtHome = debtSum(ym);
+  const inc = incomeOf(ym);
+  const owedLeft = debtOwedLeft(), mineLeft = debtMineLeft();
+  const freeLeft = r2((budget > 0 ? budget : inc) - spent);
+  const debtLine = owedLeft > 0
+    ? `<div class="small" style="margin-top:8px;text-align:center;color:var(--ink-3)">عليك ديون <b class="num">${bigNum(owedLeft)}</b> جنيه لسه ماسددتهاش — مش متخصومة</div>`
+    : '';
+  const mineLine = mineLeft > 0
+    ? `<div class="small" style="margin-top:6px;text-align:center;color:var(--ink-3)">ليك عند الناس <b class="num">${bigNum(mineLeft)}</b> جنيه — متوقع تحصيله</div>`
+    : '';
   const hero = budget > 0
     ? `<div class="hero-top">
          <div class="hero-label">صرفت في ${MONTHS[now.getMonth()]}</div>
          <button class="pill" data-act="settings">الميزانية ${fmt(budget)}</button>
        </div>
        <div class="hero-amount"><span class="v num">${bigNum(spent)}</span><span class="u">جنيه</span>${eyeBtn()}</div>
-       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">+ ديون <b class="num" style="color:var(--ink)">${bigNum(debtHome)}</b> جنيه — محسوبة لوحدها</div>` : ''}
+       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">منها ديون <b class="num" style="color:var(--ink)">${bigNum(debtHome)}</b> جنيه</div>` : ''}
        <div class="bar"><i class="${spent > budget ? 'over' : ''}" style="width:${Math.min(100, pct)}%"></i></div>
        <div class="hero-foot">
          <div class="rest ${rest < 0 ? 'neg' : ''}">${rest < 0 ? 'عديت بـ ' + bigNum(-rest) : 'متبقي ' + bigNum(rest)} جنيه</div>
          <div class="pct"><span class="num">${pct}%</span> من الميزانية</div>
        </div>
+       ${debtLine}${mineLine}
        ${rest > 0 ? `<div class="small" style="margin-top:10px;text-align:center">يعني <b style="color:var(--green)">${bigNum(Math.round(perDay))} جنيه</b> في اليوم لآخر الشهر (فاضل ${pl(daysLeft, 'يوم', 'يومين', 'أيام', 'يوم')})</div>` : ''}`
     : `<div class="hero-top">
          <div class="hero-label">صرفت في ${MONTHS[now.getMonth()]}</div>
          <button class="pill" data-act="settings" style="background:var(--green-soft);color:var(--green);font-weight:700">حدد الميزانية</button>
        </div>
        <div class="hero-amount"><span class="v num">${bigNum(spent)}</span><span class="u">جنيه</span>${eyeBtn()}</div>
-       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">+ ديون <b class="num" style="color:var(--ink)">${bigNum(debtHome)}</b> جنيه — محسوبة لوحدها</div>` : ''}
+       ${debtHome > 0 ? `<div class="small" style="margin-top:4px">منها ديون <b class="num" style="color:var(--ink)">${bigNum(debtHome)}</b> جنيه</div>` : ''}
        <div class="bar"><i style="width:0%"></i></div>
-       <div class="hero-foot"><div class="pct">حدد ميزانية الشهر عشان أعرف أقولك فاضل كام</div></div>`;
+       <div class="hero-foot"><div class="pct">حدد ميزانية الشهر عشان أعرف أقولك فاضل كام</div></div>
+       <div class="small" style="margin-top:10px;text-align:center">فاضل من دخل الشهر <b class="num" style="color:${freeLeft < 0 ? 'var(--red)' : 'var(--green)'}">${bigNum(freeLeft)}</b> جنيه</div>
+       ${debtLine}${mineLine}`;
   return `
   <div class="topbar">
     <button class="month-btn" data-act="pickMonth">${MONTHS[now.getMonth()]} ${I.chev}</button>
@@ -1559,7 +1594,7 @@ function viewLog() {
   <div class="month-total">
     <div class="lbl">إجمالي المصروف</div>
     <div class="amt"><span class="v num">${bigNum(spent)}</span><span class="u">جنيه</span>${eyeBtn()}</div>
-    ${debtMo > 0 ? `<div class="small" style="margin-top:6px">+ ديون <b class="num" style="color:var(--ink)">${bigNum(debtMo)}</b> جنيه — محسوبة لوحدها</div>` : ''}
+    ${debtMo > 0 ? `<div class="small" style="margin-top:6px">منها ديون <b class="num" style="color:var(--ink)">${bigNum(debtMo)}</b> جنيه</div>` : ''}
     ${inc > 0 ? `<div class="small" style="margin-top:6px">دخل الشهر <b style="color:var(--green)">${bigNum(inc)} جنيه</b> · الصافي <b>${bigNum(inc - spent)} جنيه</b></div>` : ''}
   </div>
   ${cats.length ? `<div class="card" style="margin-top:16px">
@@ -1686,7 +1721,7 @@ function openDebtDetail(id) {
   const d = S.debts.find(x => x.id === id);
   if (!d) return;
   const rem = debtRem(d), paid = debtPaid(d), f = debtFinish(d);
-  const pays = (d.pays || []).slice().sort((a, b) => (a.d < b.d ? 1 : -1));
+  const pays = (d.pays || []).map((p, i) => ({ p: p, i: i })).sort((a, b) => (a.p.d < b.p.d ? 1 : -1));
   openSheet(`
     <div class="sheet-head"><button class="x" data-act="closeSheet">${I.x}</button><h3>${esc(d.name)}</h3><div class="sp"></div></div>
     <div class="card" style="margin:0 20px 14px">
@@ -1705,7 +1740,7 @@ function openDebtDetail(id) {
     </div>
     <div class="sec-head" style="margin:18px 24px 8px"><h2 style="font-size:16px">سجل السداد</h2></div>
     <div class="card list" style="margin:0 20px 16px">
-      ${pays.length ? pays.map(p => `<div class="tx"><div class="tx-ico">${I.down2}</div><div class="tx-main"><div class="tx-name">قسط</div><div class="tx-sub">${dayLabel(p.d)}</div></div><div class="tx-amt in"><span class="num">${fmt(p.a)}</span></div></div>`).join('') : `<div class="empty">لسه مفيش سداد مسجل</div>`}
+      ${pays.length ? pays.map(row => `<div class="tx"><div class="tx-ico">${I.down2}</div><div class="tx-main"><div class="tx-name">قسط</div><div class="tx-sub">${dayLabel(row.p.d)}</div></div><div class="tx-amt in"><span class="num">${fmt(row.p.a)}</span></div><button class="mini" style="margin-inline-start:10px;padding:4px 8px" data-act="delPay" data-id="${d.id}" data-i="${row.i}" aria-label="امسح السداد">${I.x}</button></div>`).join('') : `<div class="empty">لسه مفيش سداد مسجل</div>`}
     </div>`);
 }
 function doPay(id) {
@@ -3166,9 +3201,22 @@ ROOT.addEventListener('click', async ev => {
     case 'payDebt': openDebtDetail(el.getAttribute('data-id')); break;
     case 'doPay': doPay(el.getAttribute('data-id')); break;
     case 'editDebt': { const d = S.debts.find(x => x.id === el.getAttribute('data-id')); if (d) openDebtForm(d); break; }
+    case 'delPay': {
+      const did = el.getAttribute('data-id'), pi = Number(el.getAttribute('data-i'));
+      const dd = S.debts.find(x => x.id === did);
+      if (!dd || !(dd.pays || [])[pi]) return;
+      if (!(await askConfirm('تمسح السداد ده؟ هيرجع للميزانية'))) return;
+      dd.pays.splice(pi, 1);
+      save(); closeSheet(); render(); toast('اتمسح السداد ورجع للميزانية');
+      break;
+    }
     case 'delDebt': {
       const id = el.getAttribute('data-id');
       if (!(await askConfirm('تمسح الدين ده بكل سداده؟'))) return;
+      /* السدادات اللي اتدفعت بتفضل في السجل حتى بعد مسح الدين */
+      debtPayRows().filter(r => r.debtId === id).forEach(r => {
+        S.tx.push({ id: r.id, t: 'out', a: r.a, c: 'debt', n: r.n, d: r.d, ts: Date.now(), p: '', tk: 'debt' });
+      });
       S.debts = S.debts.filter(d => d.id !== id); save(); closeSheet(); render(); toast('اتمسح');
       break;
     }

@@ -2,7 +2,7 @@
    كل ملفات الكود (HTML/JS/JSON) بتيجي من الشبكة الأول وبتباين الكاش (no-store) عشان أي نسخة جديدة توصل فورًا،
    وبترجع للكاش بس لو مفيش نت. الصور من الكاش وبتتحدث في الخلفية.
    التثبيت بيمسك الكاش بتاعه من الشبكة مباشرةً (reload) وبيمسح أي كاش قديم وقت التنشيط. */
-const CACHE = 'masareef-v31';
+const CACHE = 'masareef-v32';
 const SHELL = ['./', './index.html', './app3.js', './chat-engine.js', './classifier.js', './model-weights.js', './map.html', './map.js', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
